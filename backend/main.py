@@ -1,0 +1,54 @@
+"""
+SPECTRA Master Backend API Application Entry Point
+FastAPI + Uvicorn Application Server
+"""
+
+import os
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from backend.api import analyze_router, generate_router, history_router
+from backend.database.database import init_db
+from src.data_gen import save_synthetic_dataset
+
+app = FastAPI(
+    title="SPECTRA — Signal Intelligence Platform",
+    description="Automated Analysis of .IQ and .WAV Files for NTRO (SIH 2026 Problem Statement 26147)",
+    version="1.0.0"
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(analyze_router)
+app.include_router(generate_router)
+app.include_router(history_router)
+
+DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "data", "synthetic")
+
+
+@app.on_event("startup")
+def startup_event():
+    init_db()
+    save_synthetic_dataset(DATA_DIR)
+
+
+@app.get("/")
+def root():
+    return {
+        "platform": "SPECTRA",
+        "description": "Automated Analysis of .IQ and .WAV Files with Explainable AI & Physical DSP Evidence",
+        "organization": "National Technical Research Organisation (NTRO)",
+        "sih_problem_statement": "SIH26147",
+        "status": "Operational"
+    }
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("backend.main:app", host="0.0.0.0", port=8000, reload=True)
