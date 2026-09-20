@@ -1,0 +1,24 @@
+{
+  "global": {
+    "core:datatype": "cf32_le",
+    "core:sample_rate": 1000000.0,
+    "core:version": "1.0.0",
+    "core:description": "SPECTRA Ground Truth QPSK Demo Signal",
+    "core:author": "SPECTRA SIH 2026 PS 26147",
+    "core:frequency": 100000000.0
+  },
+  "captures": [
+    {
+      "core:sample_start": 0,
+      "core:frequency": 100000000.0,
+      "core:datetime": "2026-09-20T12:00:00Z"
+    }
+  ],
+  "annotations": [
+    {
+      "core:sample_start": 0,
+      "core:sample_count": 16384,
+      "core:label": "QPSK Signal (15 dB SNR, Conv 1/2 FEC)"
+    }
+  ]
+}
