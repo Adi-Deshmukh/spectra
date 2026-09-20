@@ -3,16 +3,33 @@ import Plot from 'react-plotly.js';
 import type { FreqChartData, FreqCharacteristics } from '../types/signal';
 
 interface Props {
-  chartData: FreqChartData;
-  characteristics: FreqCharacteristics;
+  chartData?: FreqChartData;
+  characteristics?: FreqCharacteristics;
 }
 
 export const FreqSpectrumChart: React.FC<Props> = ({ chartData, characteristics }) => {
   const [plotMode, setPlotMode] = useState<'psd' | 'fft'>('psd');
 
+  const psdFreqs = Array.isArray(chartData?.psd_freqs) ? chartData.psd_freqs : [];
+  const psdDb = Array.isArray(chartData?.psd_db) ? chartData.psd_db : [];
+  const fftFreqs = Array.isArray(chartData?.fft_freqs) ? chartData.fft_freqs : [];
+  const fftMagDb = Array.isArray(chartData?.fft_mag_db) ? chartData.fft_mag_db : [];
+
   const isPSD = plotMode === 'psd';
-  const xVals = isPSD ? chartData.psd_freqs.map(f => f / 1000) : chartData.fft_freqs.map(f => f / 1000); // kHz
-  const yVals = isPSD ? chartData.psd_db : chartData.fft_mag_db;
+  const xVals = isPSD ? psdFreqs.map(f => f / 1000) : fftFreqs.map(f => f / 1000); // kHz
+  const yVals = isPSD ? psdDb : fftMagDb;
+
+  const hasData = xVals.length > 0 && yVals.length > 0;
+  const chars = characteristics ?? {
+    dominant_frequency_hz: 0,
+    occupied_bandwidth_hz: 0,
+    bandwidth_3db_hz: 0,
+    spectral_centroid_hz: 0,
+    spectral_bandwidth_hz: 0,
+    spectral_flatness: 0,
+    spectral_entropy: 0,
+    frequency_label: 'Baseband',
+  };
 
   return (
     <div className="glass-card flex flex-col gap-3">
@@ -23,7 +40,7 @@ export const FreqSpectrumChart: React.FC<Props> = ({ chartData, characteristics 
             Frequency Domain Analysis
           </h3>
           <span className="text-xs bg-cyan-950 text-cyan-400 border border-cyan-800 px-2 py-0.5 rounded">
-            {characteristics.frequency_label}
+            {chars.frequency_label || 'Baseband'}
           </span>
         </div>
 
@@ -51,54 +68,60 @@ export const FreqSpectrumChart: React.FC<Props> = ({ chartData, characteristics 
         <div className="bg-slate-900/60 p-2 rounded border border-slate-800">
           <span className="text-slate-400 block">Occupied BW (99%)</span>
           <span className="text-cyan-300 font-semibold text-sm">
-            {(characteristics.occupied_bandwidth_hz / 1000).toFixed(1)} kHz
+            {((chars.occupied_bandwidth_hz ?? 0) / 1000).toFixed(1)} kHz
           </span>
         </div>
         <div className="bg-slate-900/60 p-2 rounded border border-slate-800">
           <span className="text-slate-400 block">Dominant Frequency</span>
           <span className="text-emerald-300 font-semibold text-sm">
-            {(characteristics.dominant_frequency_hz / 1000).toFixed(1)} kHz
+            {((chars.dominant_frequency_hz ?? 0) / 1000).toFixed(1)} kHz
           </span>
         </div>
         <div className="bg-slate-900/60 p-2 rounded border border-slate-800">
           <span className="text-slate-400 block">-3dB Bandwidth</span>
           <span className="text-amber-300 font-semibold text-sm">
-            {(characteristics.bandwidth_3db_hz / 1000).toFixed(1)} kHz
+            {((chars.bandwidth_3db_hz ?? 0) / 1000).toFixed(1)} kHz
           </span>
         </div>
         <div className="bg-slate-900/60 p-2 rounded border border-slate-800">
           <span className="text-slate-400 block">Spectral Flatness</span>
           <span className="text-purple-300 font-semibold text-sm">
-            {characteristics.spectral_flatness.toFixed(3)}
+            {(chars.spectral_flatness ?? 0).toFixed(3)}
           </span>
         </div>
       </div>
 
-      <Plot
-        data={[
-          {
-            x: xVals,
-            y: yVals,
-            type: 'scatter',
-            mode: 'lines',
-            name: isPSD ? 'PSD (dB/Hz)' : 'FFT Mag (dB)',
-            line: { color: '#0EA5E9', width: 1.5 }
-          }
-        ]}
-        layout={{
-          autosize: true,
-          height: 240,
-          margin: { l: 45, r: 20, t: 10, b: 35 },
-          paper_bgcolor: 'transparent',
-          plot_bgcolor: '#0B0F19',
-          font: { color: '#94A3B8', size: 10 },
-          xaxis: { title: 'Baseband Frequency (kHz)', gridcolor: '#1E293B' },
-          yaxis: { title: isPSD ? 'Power Density (dB/Hz)' : 'Magnitude (dB)', gridcolor: '#1E293B' }
-        }}
-        useResizeHandler
-        className="w-full"
-        config={{ responsive: true, displayModeBar: true }}
-      />
+      {hasData ? (
+        <Plot
+          data={[
+            {
+              x: xVals,
+              y: yVals,
+              type: 'scatter',
+              mode: 'lines',
+              name: isPSD ? 'PSD (dB/Hz)' : 'FFT Mag (dB)',
+              line: { color: '#0EA5E9', width: 1.5 },
+            },
+          ]}
+          layout={{
+            autosize: true,
+            height: 240,
+            margin: { l: 45, r: 20, t: 10, b: 35 },
+            paper_bgcolor: 'transparent',
+            plot_bgcolor: '#0B0F19',
+            font: { color: '#94A3B8', size: 10 },
+            xaxis: { title: 'Baseband Frequency (kHz)', gridcolor: '#1E293B' },
+            yaxis: { title: isPSD ? 'Power Density (dB/Hz)' : 'Magnitude (dB)', gridcolor: '#1E293B' },
+          }}
+          useResizeHandler
+          className="w-full"
+          config={{ responsive: true, displayModeBar: true }}
+        />
+      ) : (
+        <div className="h-[240px] grid place-items-center text-xs text-amber-300 bg-slate-900/60 rounded p-4">
+          No frequency spectrum data available.
+        </div>
+      )}
     </div>
   );
 };

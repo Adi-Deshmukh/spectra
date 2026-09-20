@@ -21,10 +21,20 @@ export const HistoryPage: React.FC<Props> = ({ onLoadReport, setActiveTab }) => 
   }, []);
 
   const filtered = records.filter(r =>
-    r.filename.toLowerCase().includes(search.toLowerCase()) ||
-    r.modulation.toLowerCase().includes(search.toLowerCase()) ||
-    r.format.toLowerCase().includes(search.toLowerCase())
+    (r.filename || '').toLowerCase().includes(search.toLowerCase()) ||
+    (r.modulation || '').toLowerCase().includes(search.toLowerCase()) ||
+    (r.format || '').toLowerCase().includes(search.toLowerCase())
   );
+
+  const formatDate = (ts: string) => {
+    try {
+      const d = new Date(ts);
+      if (isNaN(d.getTime())) return ts || 'N/A';
+      return `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    } catch {
+      return ts || 'N/A';
+    }
+  };
 
   const handleOpenRecord = async (id: number) => {
     try {
@@ -88,7 +98,7 @@ export const HistoryPage: React.FC<Props> = ({ onLoadReport, setActiveTab }) => 
                   <tr key={rec.id} className="hover:bg-white/5 transition-colors">
                     <td className="p-3 font-mono text-white/60">#{rec.id}</td>
                     <td className="p-3 font-mono text-white/70">
-                      {new Date(rec.timestamp).toLocaleDateString()} {new Date(rec.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      {formatDate(rec.timestamp)}
                     </td>
                     <td className="p-3 font-mono text-white font-semibold">{rec.filename}</td>
                     <td className="p-3">{rec.format}</td>

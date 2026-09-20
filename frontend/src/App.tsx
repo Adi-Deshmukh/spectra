@@ -7,7 +7,8 @@ import { HistoryPage } from './pages/HistoryPage';
 import { DatasetPage } from './pages/DatasetPage';
 import { ModelInfoPage } from './pages/ModelInfoPage';
 import { AboutPage } from './pages/AboutPage';
-import { generateSyntheticSignal } from './services/api';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { analyzeDemoSignal, generateSyntheticSignal } from './services/api';
 import type { SignalAnalysisReport } from './types/signal';
 
 export function App() {
@@ -19,44 +20,45 @@ export function App() {
     setIsLoading(true);
     setActiveTab('analyze');
 
-    let mod = 'QPSK';
-    let snr = 15.0;
-    let fec = 'Convolutional';
-    let interleaver = '16x16 Matrix';
-
-    if (demoId === 'BPSK') {
-      mod = 'BPSK';
-      snr = 12.0;
-      fec = 'None';
-      interleaver = 'None';
-    } else if (demoId === '16QAM') {
-      mod = '16QAM';
-      snr = 20.0;
-      fec = 'Reed-Solomon';
-      interleaver = '8x32 Block';
-    } else if (demoId === '2FSK') {
-      mod = '2FSK';
-      snr = 10.0;
-      fec = 'Convolutional';
-      interleaver = 'None';
-    } else if (demoId === 'PAIRED') {
-      mod = 'QPSK';
-      snr = 18.0;
-      fec = 'Convolutional';
-      interleaver = '16x16 Matrix';
-    }
-
     try {
-      const report = await generateSyntheticSignal({
-        modulation: mod,
-        snr_db: snr,
-        fec_scheme: fec,
-        interleaving_pattern: interleaver,
-        sample_rate: 1000000.0
-      });
+      const report = await analyzeDemoSignal(demoId);
       setCurrentReport(report);
-    } catch (err) {
-      alert('Failed to load demo signal.');
+    } catch (err: any) {
+      console.warn('Direct demo endpoint fallback to generator:', err?.message);
+      try {
+        let mod = 'QPSK';
+        let snr = 15.0;
+        let fec = 'Convolutional';
+        let interleaver = '16x16 Matrix';
+
+        if (demoId === 'BPSK') {
+          mod = 'BPSK';
+          snr = 12.0;
+          fec = 'None';
+          interleaver = 'None';
+        } else if (demoId === '16QAM') {
+          mod = '16QAM';
+          snr = 20.0;
+          fec = 'Reed-Solomon';
+          interleaver = '8x32 Block';
+        } else if (demoId === '2FSK') {
+          mod = '2FSK';
+          snr = 10.0;
+          fec = 'Convolutional';
+          interleaver = 'None';
+        }
+
+        const fallbackReport = await generateSyntheticSignal({
+          modulation: mod,
+          snr_db: snr,
+          fec_scheme: fec,
+          interleaving_pattern: interleaver,
+          sample_rate: 1000000.0,
+        });
+        setCurrentReport(fallbackReport);
+      } catch (e: any) {
+        alert('Failed to load demo signal: ' + (e?.message || 'Server error'));
+      }
     } finally {
       setIsLoading(false);
     }
@@ -70,36 +72,44 @@ export function App() {
 
       <main className="flex-1 w-full overflow-y-auto">
         <div className="max-w-7xl mx-auto px-6 py-8">
-          {activeTab === 'dashboard' && (
-            <DashboardPage setActiveTab={setActiveTab} onSelectDemo={handleSelectDemo} />
-          )}
+          <ErrorBoundary>
+            {activeTab === 'dashboard' && (
+              <DashboardPage setActiveTab={setActiveTab} onSelectDemo={handleSelectDemo} />
+            )}
 
-          {activeTab === 'analyze' && (
-            <AnalyzePage
-              currentReport={currentReport}
-              setCurrentReport={setCurrentReport}
-              isLoading={isLoading}
-              setIsLoading={setIsLoading}
-            />
-          )}
+            {activeTab === 'analyze' && (
+              <AnalyzePage
+                currentReport={currentReport}
+                setCurrentReport={setCurrentReport}
+                isLoading={isLoading}
+                setIsLoading={setIsLoading}
+              />
+            )}
 
-          {activeTab === 'history' && (
-            <HistoryPage
-              onLoadReport={report => setCurrentReport(report)}
-              setActiveTab={setActiveTab}
-            />
-          )}
+            {activeTab === 'history' && (
+              <HistoryPage
+                onLoadReport={report => {
+                  setCurrentReport(report);
+                  setActiveTab('analyze');
+                }}
+                setActiveTab={setActiveTab}
+              />
+            )}
 
-          {activeTab === 'dataset' && (
-            <DatasetPage
-              onLoadReport={report => setCurrentReport(report)}
-              setActiveTab={setActiveTab}
-            />
-          )}
+            {activeTab === 'dataset' && (
+              <DatasetPage
+                onLoadReport={report => {
+                  setCurrentReport(report);
+                  setActiveTab('analyze');
+                }}
+                setActiveTab={setActiveTab}
+              />
+            )}
 
-          {activeTab === 'model' && <ModelInfoPage />}
+            {activeTab === 'model' && <ModelInfoPage />}
 
-          {activeTab === 'about' && <AboutPage />}
+            {activeTab === 'about' && <AboutPage />}
+          </ErrorBoundary>
         </div>
       </main>
 

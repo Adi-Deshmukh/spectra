@@ -7,7 +7,7 @@ import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend.api import analyze_router, generate_router, history_router, export_router
+from backend.api import analyze_router, generate_router, history_router, export_router, model_router
 from backend.database.database import init_db
 from modules.ml.generation import save_synthetic_dataset
 
@@ -29,6 +29,7 @@ app.include_router(analyze_router)
 app.include_router(generate_router)
 app.include_router(history_router)
 app.include_router(export_router)
+app.include_router(model_router)
 
 DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "data", "synthetic")
 
