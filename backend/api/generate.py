@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Optional
 
-from src.data_gen import generate_synthetic_rf_signal, save_synthetic_dataset
+from modules.ml.generation import generate_synthetic_rf_signal, save_synthetic_dataset
 
 router = APIRouter(prefix="/api/generate", tags=["Generate"])
 

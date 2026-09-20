@@ -9,7 +9,8 @@ import json
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Response
 from typing import Optional
 
-from src.analysis import SpectraAnalyzer, generate_pdf_report
+from modules.intelligence import SpectraAnalyzer
+from backend.api.export import generate_pdf_report
 from backend.database.database import save_analysis_record
 
 router = APIRouter(prefix="/api/analyze", tags=["Analyze"])

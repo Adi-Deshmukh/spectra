@@ -35,8 +35,8 @@ frontend/build/
 *.sqlite3
 *.log
 
-# OS
-.DS_Store
-Thumbs.db
+
+# Documentation
+docs/
 
 

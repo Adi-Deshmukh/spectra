@@ -1,110 +1,122 @@
-# SPECTRA — Automated .IQ & .WAV Signal Intelligence Platform
+# SPECTRA — Automated .IQ and .WAV Signal Intelligence Platform
+### SIH 2026 Problem Statement 26147 (National Technical Research Organisation - NTRO)
 
-**Smart India Hackathon 2026 (SIH26147)**  
-**Organization:** National Technical Research Organisation (NTRO)  
-**Category:** Software | **Theme:** Space Technology  
-
----
-
-## 1. Project Overview
-
-**SPECTRA** is an end-to-end, production-grade RF signal intelligence system designed to ingest raw `.iq` complex binary recordings, `.wav` audio/IQ recordings, and GNU Radio `.sigmf` metadata files. It executes digital signal processing (DSP) preprocessing, spectral analysis, feature extraction, symbol synchronization, modulation classification (combining ML candidate proposals with physical DSP evidence verification), deinterleaving, Forward Error Correction (FEC) decoding, preamble correlation, and presents analyst-ready insights through an interactive React dashboard.
-
-> *"From raw complex signal recordings to explainable signal intelligence profiles."*
+SPECTRA is a modular, high-performance Signal Intelligence (SIGINT) analysis platform built to ingest, preprocess, demodulate, recover, classify, and explain unknown RF recordings in `.IQ`, `.WAV`, and SigMF formats.
 
 ---
 
-## 2. Key Architecture & Features
+## 1. System Architecture Overview
 
-- **Multi-Format Input Engine**: Standalone `.iq` (`complex64`, `complex128`, `int16`, `float32`), `.wav` (stereo IQ or mono audio), and GNU Radio `.sigmf` metadata.
-- **Explainable AI & Physical Verification**: ML models propose candidates, while DSP constellation clustering, phase statistics, and BER checks physically verify candidate schemes. Insufficient evidence yields `"UNKNOWN"` with `"LOW"` confidence.
-- **DSP Visualization Suite**: Interactive Plotly charts for Time-Domain Waveforms, Welch PSD & FFT Spectrum, STFT Spectrogram Heatmap, and I vs Q Constellation Diagrams.
-- **Carrier & Symbol Synchronization**: Costas loop frequency/phase recovery and Gardner / Mueller & Müller symbol clock timing recovery.
-- **Demodulation & FEC Recovery**: Symbol slicers for BPSK, QPSK, BFSK, 16QAM, matrix deinterleaving, Viterbi decoding, and preamble correlation.
-- **Analyst PDF & JSON Exporter**: ReportLab PDF generator and structured JSON exporter.
-- **SIH Presentation Demo Mode**: 1-click execution on pre-generated test signals (`QPSK`, `BPSK`, `16QAM`, `2FSK`, `4FSK`, `8PSK`, `64QAM`, `AM`, `FM`).
+```
+SPECTRA/
+├── contracts/                  # Shared Pydantic data contracts
+│   ├── signal.py               # SignalMetadata schema
+│   ├── hypothesis.py           # Hypothesis schema
+│   ├── demodulation.py         # DemodResult schema
+│   ├── recovery.py             # DecodeResult schema
+│   ├── correlation.py          # CorrelationResult schema
+│   └── analysis.py             # Master AnalysisResult schema
+│
+├── modules/                    # Core Technical Domains
+│   ├── dsp/                    # Ingestion, preprocessing, detection, spectrum, sync, demod
+│   │   ├── io/                 # IQ, WAV, SigMF readers
+│   │   ├── preprocessing/      # DC offset, normalization, filtering, resampling
+│   │   ├── detection/          # Energy detection & segmentation
+│   │   ├── spectrum/           # FFT, Welch PSD, STFT, Constellation, SNR
+│   │   ├── parameters/         # Sample rate, bandwidth, symbol rate
+│   │   ├── synchronization/    # Frequency offset, carrier phase, symbol timing
+│   │   ├── demodulation/       # BPSK, QPSK, BFSK, 16QAM demodulators
+│   │   └── pipeline.py         # DSP pipeline orchestrator
+│   │
+│   ├── recovery/               # Bit recovery, FEC, deinterleaving, correlation
+│   │   ├── bit_alignment/      # Frame & word boundary alignment
+│   │   ├── interleaving/       # Matrix/block and convolutional deinterleaving
+│   │   ├── fec/                # Rate 1/2 Viterbi, Reed-Solomon, LDPC
+│   │   ├── correlation/        # Preamble catalog, Barker sync, periodicity
+│   │   ├── metrics/            # BER calculations
+│   │   └── pipeline.py         # Recovery pipeline orchestrator
+│   │
+│   ├── intelligence/           # Intelligence reasoning & explainability
+│   │   ├── candidates.py       # Candidate hypothesis generation
+│   │   ├── scoring.py          # Evidence-weighted scoring
+│   │   ├── evidence.py         # Multi-modal evidence fusion
+│   │   ├── confidence.py       # Confidence categorization
+│   │   ├── explainability.py   # "Why?" observation generator
+│   │   └── analyzer.py         # Master SpectraAnalyzer engine
+│   │
+│   └── ml/                     # Machine learning models & feature extraction
+│       ├── generation/         # Synthetic signal & impairments generator
+│       ├── features/           # 20D feature extractor (cumulants, spectral)
+│       ├── training/           # HistGradientBoosting training routines
+│       ├── models/             # Trained models & classifier engine
+│       └── pipeline.py         # ML pipeline orchestrator
+│
+├── backend/                    # FastAPI server & SQLite database
+│   ├── main.py                 # Application server entry point
+│   ├── api/                    # REST routers (analyze, generate, history, export)
+│   ├── database/               # SQLite history database & models
+│   ├── services/               # Application service layer
+│   └── serializers/            # Request/response serializers
+│
+├── frontend/                   # React + TypeScript + Tailwind + Recharts UI
+│   ├── package.json
+│   ├── vite.config.ts
+│   └── src/
+│       ├── api/                # API client
+│       ├── components/         # Reusable UI components
+│       ├── pages/              # Dashboard, Analyze, Dataset, History, Model pages
+│       ├── charts/             # Time-domain, FFT, Spectrogram, Constellation charts
+│       ├── hooks/              # Custom React hooks
+│       ├── types/              # TypeScript contract definitions
+│       ├── utils/              # UI helper utilities
+│       └── App.tsx
+│
+├── data/                       # Models, datasets & fixtures
+│   ├── models/                 # Serialized ML models (.joblib)
+│   ├── synthetic/              # Generated demo signals (.iq, .wav, .json)
+│   └── fixtures/               # Test fixtures & benchmark inputs
+│
+├── tests/                      # Automated test suite
+│   ├── unit/                   # Unit tests (dsp, recovery, intelligence, ml)
+│   ├── integration/            # End-to-end integration tests
+│   ├── regression/             # Regression test cases
+│   └── e2e/                    # End-to-end system tests
+│
+└── docs/                       # Project documentation
+    ├── TEAM_WORKSPACE.md       # Team workspace & module ownership
+    ├── ARCHITECTURE.md         # Architecture specification
+    ├── API_CONTRACTS.md        # API contracts
+    ├── BENCHMARK.md            # Benchmark report
+    ├── DEMO_RUNBOOK.md         # Demonstration runbook
+    └── CONTRIBUTING.md         # Contributing guidelines
+```
 
 ---
 
-## 3. Team Ownership Structure
-
-| Team Member | Module Responsibility | Domain |
-|---|---|---|
-| **SRIKAR** | `src/io/`, `src/preprocessing/`, `src/spectrum/`, `src/detection/`, `src/parameter_estimation/`, `src/synchronization/` | DSP / RF / Receiver |
-| **ADI** | `src/interleaving/`, `src/fec/`, `src/correlation/` | Communications / Signal Recovery |
-| **JAY SIMHA** | `src/analysis/`, `src/reporting/` | Analysis / Intelligence / Explainability |
-| **SHABISTA** | `src/modulation/`, `data/synthetic/`, `data/models/` | ML / Data Generation |
-| **LAHARI** | `backend/` (`main.py`, routers, SQLite history) | Backend / Integration |
-| **SACHIN** | `frontend/` (React 18 + Vite + Plotly + Tailwind) | Frontend / UI & Visualization |
-
----
-
-## 4. Quick Start & Setup
+## 2. Quick Start & Setup
 
 ### Prerequisites
 - Python 3.11+
-- Node.js v18+ & npm
+- Node.js 18+
 
 ### Running Backend API
 ```bash
-# Navigate to SPECTRA root
-cd SPECTRA
-
-# Run FastAPI Server (Port 8000)
-python -m backend.main
+python backend/main.py
 ```
+The FastAPI backend starts at `http://localhost:8000` with interactive API docs at `http://localhost:8000/docs`.
 
 ### Running Frontend Dashboard
 ```bash
-# Navigate to frontend
-cd SPECTRA/frontend
-
-# Install dependencies & run Vite server
+cd frontend
 npm install
 npm run dev
 ```
-
 Open `http://localhost:5173` in your browser.
 
 ---
 
-## 5. Running Automated Tests
+## 3. Running Automated Tests
 
 ```bash
-cd SPECTRA
-python -m pytest tests/
-```
-
----
-
-## 6. Project Directory Structure
-
-```
-SPECTRA/
-├── backend/
-│   ├── api/                  # REST endpoints (/analyze, /generate, /history)
-│   ├── database/             # SQLite analysis history
-│   └── main.py               # FastAPI server entry point
-├── frontend/                 # React 18 + Vite + Plotly UI
-├── src/                      # Core Signal Engine
-│   ├── io/                   # IQ, WAV, SigMF parsers
-│   ├── preprocessing/        # DC removal, normalization, filtering, resampling
-│   ├── detection/            # Energy detection & burst segmentation
-│   ├── spectrum/             # FFT, Welch PSD, STFT Spectrogram, Constellation, SNR
-│   ├── features/             # 20D cumulants (C40, C42), spectral stats
-│   ├── parameter_estimation/ # Bandwidth, symbol rate estimation
-│   ├── modulation/           # ML classifier + DSP physical verification
-│   ├── synchronization/      # Costas loop & symbol timing recovery
-│   ├── demodulation/         # BPSK, QPSK, BFSK, 16QAM symbol slicers
-│   ├── interleaving/         # Matrix deinterleaver & autocorrelation periodicity
-│   ├── fec/                  # Viterbi decoder & BER estimation
-│   ├── correlation/          # Preamble correlation & sync word search
-│   ├── analysis/             # Intelligence engine, evidence fusion, PDF exporter
-│   ├── contracts/            # Pydantic data schemas
-│   └── data_gen.py           # Synthetic dataset generator
-├── data/
-│   ├── models/               # Joblib ML classifiers
-│   └── synthetic/            # Pre-generated demo signal files & ground truths
-├── tests/                    # Pytest test suite
-└── docs/                     # Architecture & Audit documentation
+python -m pytest -v
 ```
