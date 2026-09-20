@@ -42,7 +42,7 @@ def parse_sigmf_meta(meta_bytes: bytes) -> Dict[str, Any]:
 
 
 def reconstruct_iq_from_sigmf(data_bytes: bytes, sigmf_meta: Dict[str, Any]) -> Tuple[np.ndarray, Dict[str, Any]]:
-    datatype_str = sigmf_meta.get("datatype", "cf32_le").lower()
+    datatype_str = (sigmf_meta.get("datatype") or "cf32_le").lower()
     if datatype_str not in SIGMF_DTYPE_MAP:
         np_dtype, is_complex = np.dtype("<f4"), True
     else:

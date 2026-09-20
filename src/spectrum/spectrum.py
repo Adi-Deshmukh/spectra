@@ -33,8 +33,8 @@ def analyze_freq_domain(
     total_power = np.sum(psd_vals)
     if total_power > 0:
         cum_power = np.cumsum(psd_vals) / total_power
-        low_idx = np.searchsorted(cum_power, 0.005)
-        high_idx = np.searchsorted(cum_power, 0.995)
+        low_idx = min(int(np.searchsorted(cum_power, 0.005)), len(psd_freqs) - 1)
+        high_idx = min(int(np.searchsorted(cum_power, 0.995)), len(psd_freqs) - 1)
         occupied_bw = float(abs(psd_freqs[high_idx] - psd_freqs[low_idx]))
     else:
         occupied_bw = 0.0

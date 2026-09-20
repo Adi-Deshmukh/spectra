@@ -35,8 +35,8 @@ def demodulate_qpsk(symbols: np.ndarray) -> np.ndarray:
 def demodulate_fsk(symbols: np.ndarray) -> np.ndarray:
     """BFSK demodulator based on phase derivative / inst frequency sign."""
     symbols = np.asarray(symbols)
-    if len(symbols) == 0:
-        return np.array([], dtype=np.uint8)
+    if len(symbols) <= 1:
+        return np.zeros(len(symbols), dtype=np.uint8)
     phase = np.angle(symbols)
     d_phase = np.diff(np.unwrap(phase))
     bits = np.where(d_phase >= 0, 0, 1).astype(np.uint8)

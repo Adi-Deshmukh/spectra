@@ -54,7 +54,8 @@ export async function generateSyntheticSignal(params: {
 export async function fetchAnalysisHistory(): Promise<HistoryRecord[]> {
   const res = await fetch(`${API_BASE}/history`);
   if (!res.ok) throw new Error('Failed to fetch analysis history.');
-  return res.json();
+  const data = await res.json();
+  return Array.isArray(data) ? data : (data.history || []);
 }
 
 export async function fetchHistoryDetail(id: number): Promise<SignalAnalysisReport> {
@@ -77,7 +78,7 @@ export async function fetchModelMetrics(): Promise<any> {
 }
 
 export async function exportReportPDF(reportData: SignalAnalysisReport): Promise<Blob> {
-  const res = await fetch(`${API_BASE}/export/pdf`, {
+  const res = await fetch(`${API_BASE}/analyze/export-pdf`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(reportData),
