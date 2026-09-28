@@ -117,6 +117,42 @@ class SpectraAnalyzer:
         top_mod = str(ml_res["prediction"])
         mod_conf = float(ml_res["confidence"])
 
+        # Fallback Triggers & Joint Evidence Evaluation
+        snr_val = float(snr_info.get("snr_db", 0.0))
+        const_var = float(np.var(np.abs(norm_signal))) if len(norm_signal) > 0 else 0.0
+        occupied_bw = float(freq_info.get("characteristics", {}).get("occupied_bandwidth_hz", 0.0))
+        is_constant_envelope = crest_val < 1.35
+
+        conflicts = []
+        unknown_reason = None
+
+        if snr_val < -3.0 or len(norm_signal) == 0:
+            unknown_reason = f"Signal-to-Noise Ratio ({snr_val:.1f} dB) below minimum detection floor (-3.0 dB)"
+            top_mod = "UNKNOWN"
+            mod_conf = 10.0
+        elif const_var > 3.0 or peak_val == 0.0:
+            unknown_reason = f"Extreme constellation dispersion (magnitude variance = {const_var:.2f})"
+            top_mod = "UNKNOWN"
+            mod_conf = 15.0
+
+        # Multi-modal conflict detection
+        if top_mod in ["16QAM", "64QAM"] and is_constant_envelope and snr_val > 5.0:
+            conflicts.append("Model predicted multi-amplitude QAM, but measured signal exhibits constant envelope (crest factor < 1.35)")
+        if top_mod in ["2FSK", "4FSK"] and occupied_bw < 500.0 and snr_val > 5.0:
+            conflicts.append("Model predicted FSK, but occupied bandwidth is narrowband without tone splitting")
+
+        candidates = ml_res.get("candidates", [])
+        if len(candidates) >= 2 and top_mod != "UNKNOWN":
+            c0 = candidates[0].get("confidence_pct", 0.0) if isinstance(candidates[0], dict) else getattr(candidates[0], "confidence_pct", 0.0)
+            c1 = candidates[1].get("confidence_pct", 0.0) if isinstance(candidates[1], dict) else getattr(candidates[1], "confidence_pct", 0.0)
+            m0 = candidates[0].get("modulation", "") if isinstance(candidates[0], dict) else getattr(candidates[0], "modulation", "")
+            m1 = candidates[1].get("modulation", "") if isinstance(candidates[1], dict) else getattr(candidates[1], "modulation", "")
+            diff_conf = abs(c0 - c1)
+            if diff_conf < 8.0 and c0 < 45.0:
+                conflicts.append(f"Ambiguous prediction between {m0} ({c0}%) and {m1} ({c1}%)")
+
+        conflicting_evidence = len(conflicts) > 0
+
         # 6. Carrier Recovery & Symbol Synchronization
         synced_signal = recover_carrier(
             norm_signal,
@@ -127,7 +163,8 @@ class SpectraAnalyzer:
         symbols = sample_symbols(synced_signal, samples_per_symbol=8)
 
         # 7. Demodulation
-        raw_bits = demodulate_signal(symbols, top_mod)
+        raw_bits = demodulate_signal(symbols, top_mod if top_mod != "UNKNOWN" else "BPSK")
+
 
         # 8. Interleaving & Deinterleaving
         interleaver_info = detect_interleaver_periodicity(raw_bits)
@@ -176,6 +213,13 @@ class SpectraAnalyzer:
             corr_info=corr_info
         )
 
+        for conf_msg in conflicts:
+            evidence.append({
+                "source": "conflict_detector",
+                "observation": conf_msg,
+                "strength": 0.80
+            })
+
         hypotheses = create_candidate_hypotheses(top_mod, mod_conf, evidence)
 
         # 13. Modulation Prediction Structure
@@ -183,7 +227,7 @@ class SpectraAnalyzer:
             "mode": ml_res.get("mode", "IQ Only"),
             "prediction": top_mod,
             "confidence": mod_conf,
-            "confidence_label": f"{mod_conf:.1f}% model score",
+            "confidence_label": f"{mod_conf:.1f}% model score" if not unknown_reason else unknown_reason,
             "candidates": ml_res.get("candidates", [
                 {"modulation": top_mod, "confidence_pct": mod_conf}
             ]),
@@ -193,6 +237,7 @@ class SpectraAnalyzer:
                 "fused": f"{top_mod} ({mod_conf:.1f}%)"
             })
         }
+
 
         # 14. Advanced Detection Results
         fec_detection = {
@@ -396,7 +441,7 @@ class SpectraAnalyzer:
             parameter_table=param_table,
             explainability_evidence=explainability_evidence,
             analysis_evidence=analysis_evidence,
-            conflicting_evidence=False,
+            conflicting_evidence=conflicting_evidence,
             is_demo_signal=bool(ground_truth is not None),
             processing_time_ms=0.0,
             ground_truth_comparison=ground_truth

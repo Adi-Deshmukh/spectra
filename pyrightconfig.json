@@ -1,0 +1,13 @@
+{
+  "include": [
+    "modules",
+    "backend",
+    "tests"
+  ],
+  "executionEnvironments": [
+    {
+      "root": ".",
+      "extraPaths": ["."]
+    }
+  ]
+}
