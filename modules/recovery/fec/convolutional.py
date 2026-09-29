@@ -1,42 +1,44 @@
-"""
-SPECTRA Convolutional FEC Evaluation
-"""
+"""Convolutional FEC hypothesis testing."""
 
+from __future__ import annotations
 import numpy as np
 from typing import Dict, Any
-from modules.recovery.fec.viterbi import viterbi_decode_half_rate
-from modules.recovery.metrics.ber import calculate_ber
+from modules.recovery.fec.viterbi import viterbi_decode_half_rate, convolutional_encode_half_rate
 
 
 def evaluate_fec_hypothesis(bits: np.ndarray) -> Dict[str, Any]:
-    """Test candidate FEC schemes against received bit stream."""
-    if len(bits) < 32:
+    """Evaluate a K=7 rate-1/2 convolutional-code hypothesis conservatively."""
+    r = np.asarray(bits, dtype=np.uint8) & 1
+    if len(r) < 64 or len(r) % 2:
         return {
-            "scheme": "None / Insufficient Evidence",
+            "scheme": "Unknown / Insufficient Evidence",
             "confidence": 0.0,
-            "ber_before": 0.0,
-            "ber_after": 0.0,
-            "reason": "Insufficient bit count for FEC testing"
+            "decoder_valid": False,
+            "validated": False,
+            "residual_codeword_error": None,
+            "reason": "Need at least 64 even-length bits",
         }
 
-    # Test convolutional rate 1/2
-    decoded = viterbi_decode_half_rate(bits)
-    re_encoded = np.repeat(decoded, 2)
-    ber = calculate_ber(bits[:len(re_encoded)], re_encoded)
+    decoded = viterbi_decode_half_rate(r)
+    reencoded = convolutional_encode_half_rate(decoded)
+    usable = min(len(r), len(reencoded))
+    residual = float(np.mean(r[:usable] != reencoded[:usable]))
 
-    if ber < 0.25:
-        return {
-            "scheme": "Convolutional (Rate 1/2, K=7)",
-            "confidence": round(min(0.92, (0.35 - ber) * 3.0), 2),
-            "ber_before": round(ber, 4),
-            "ber_after": round(ber * 0.1, 4),
-            "reason": f"Low re-encoding BER ({ber:.3f}) under K=7 polynomial"
-        }
+    validated = residual < 0.08
+    confidence = float(np.clip((0.20 - residual) / 0.20, 0.0, 0.85))
 
     return {
-        "scheme": "None / Uncoded",
-        "confidence": 0.1,
-        "ber_before": round(ber, 4),
-        "ber_after": round(ber, 4),
-        "reason": "High error rate under standard FEC polynomials"
+        "scheme": "Convolutional (Rate 1/2, K=7)" if validated else "Convolutional candidate",
+        "confidence": round(confidence, 3),
+        "decoder_valid": bool(validated),
+        "validated": bool(validated),
+        "residual_codeword_error": round(residual, 4),
+        "ber_before": round(residual, 4),
+        "ber_after": None,
+        "reason": (
+            f"Viterbi trellis is self-consistent; residual codeword error {residual:.3f}"
+            if validated
+            else
+            f"Viterbi hypothesis is not sufficiently self-consistent; residual {residual:.3f}"
+        ),
     }

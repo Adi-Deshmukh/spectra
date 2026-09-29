@@ -15,7 +15,7 @@ from modules.dsp.preprocessing import remove_dc_offset, normalize_signal
 from modules.dsp.spectrum import analyze_freq_domain, compute_spectrogram, compute_constellation, estimate_snr
 from modules.ml.features import extract_signal_features
 from modules.ml.models.classifier import ModulationClassifierEngine
-from modules.dsp.synchronization import recover_carrier, sample_symbols
+from modules.dsp.synchronization import (recover_carrier, sample_symbols, estimate_frequency_offset, estimate_symbol_rate, estimate_phase_offset)
 from modules.dsp.demodulation import demodulate_signal
 from modules.recovery.interleaving import detect_interleaver_periodicity, deinterleave_matrix
 from modules.recovery.fec import evaluate_fec_hypothesis
@@ -153,25 +153,52 @@ class SpectraAnalyzer:
 
         conflicting_evidence = len(conflicts) > 0
 
-        # 6. Carrier Recovery & Symbol Synchronization
-        synced_signal = recover_carrier(
-            norm_signal,
-            frequency_offset_hz=0.0,
-            phase_offset_degrees=0.0,
-            sampling_frequency_hz=sample_rate
+        # 6. Coarse frequency / phase / symbol-rate estimation.
+        # This is not a Costas loop or a full timing-recovery PLL.
+        freq_est = estimate_frequency_offset(norm_signal, sample_rate, modulation_hint=top_mod)
+        frequency_offset_hz = float(freq_est.get("offset_hz", 0.0))
+        frequency_confidence = float(freq_est.get("confidence", 0.0))
+        # Keep the estimate as a diagnostic candidate. A dominant spectral peak
+        # can be part of the modulation itself, so it is not automatically removed.
+        synced_signal = norm_signal
+
+        symbol_rate_est = estimate_symbol_rate(synced_signal, sample_rate, modulation_hint=top_mod)
+        estimated_symbol_rate = float(symbol_rate_est.get("symbol_rate_hz", 0.0))
+        sps_est = int(symbol_rate_est.get("samples_per_symbol", 0))
+        timing_confidence = float(symbol_rate_est.get("confidence", 0.0))
+        symbols = (
+            sample_symbols(synced_signal, samples_per_symbol=sps_est)
+            if sps_est >= 2 and timing_confidence >= 0.35
+            else np.array([], dtype=np.complex64)
         )
-        symbols = sample_symbols(synced_signal, samples_per_symbol=8)
 
-        # 7. Demodulation
-        raw_bits = demodulate_signal(symbols, top_mod if top_mod != "UNKNOWN" else "BPSK")
+        phase_est = estimate_phase_offset(symbols, modulation_hint=top_mod)
+        phase_offset_degrees = float(phase_est.get("offset_degrees", 0.0))
+        phase_confidence = float(phase_est.get("confidence", 0.0))
+        if len(symbols) and phase_confidence >= 0.35:
+            symbols = recover_carrier(
+                symbols,
+                frequency_offset_hz=0.0,
+                phase_offset_degrees=phase_offset_degrees,
+                sampling_frequency_hz=max(estimated_symbol_rate, 1.0),
+            )
 
+        # 7. Never force UNKNOWN/unsupported signals into another demodulator.
+        try:
+            raw_bits = demodulate_signal(symbols, top_mod)
+        except ValueError:
+            raw_bits = np.array([], dtype=np.uint8)
 
-        # 8. Interleaving & Deinterleaving
+        # 8. Interleaver periodicity is a candidate only; do not reorder bits
+        # unless a downstream decoder/frame check validates a specific pattern.
         interleaver_info = detect_interleaver_periodicity(raw_bits)
-        if interleaver_info["rows"] > 1 and interleaver_info["cols"] > 1:
-            deinterleaved_bits = deinterleave_matrix(raw_bits, interleaver_info["rows"], interleaver_info["cols"])
-        else:
-            deinterleaved_bits = raw_bits
+        deinterleaved_bits = raw_bits
+        if interleaver_info.get("validated", False):
+            deinterleaved_bits = deinterleave_matrix(
+                raw_bits,
+                int(interleaver_info.get("rows", 1)),
+                int(interleaver_info.get("cols", 1)),
+            )
 
         # 9. FEC Evaluation & Decoding
         fec_info = evaluate_fec_hypothesis(deinterleaved_bits)
@@ -194,10 +221,14 @@ class SpectraAnalyzer:
             "symbol_sampled": {"i": s_sub.real.tolist(), "q": s_sub.imag.tolist()},
             "total_points": len(c_sub),
             "timing": {
-                "reliable": bool(len(symbols) > 16),
-                "confidence": 0.88 if len(symbols) > 16 else 0.20,
-                "samples_per_symbol": 8,
-                "reason": "Gardner timing recovered at 8 SPS" if len(symbols) > 16 else "No reliable symbol timing locked"
+                "reliable": bool(sps_est >= 2 and timing_confidence >= 0.35),
+                "confidence": round(timing_confidence, 3),
+                "samples_per_symbol": sps_est if sps_est >= 2 else None,
+                "reason": (
+                    f"Estimated {sps_est} samples/symbol using envelope periodicity"
+                    if sps_est >= 2 and timing_confidence >= 0.35
+                    else "Symbol timing not reliably estimated"
+                )
             }
         }
 
@@ -220,7 +251,9 @@ class SpectraAnalyzer:
                 "strength": 0.80
             })
 
-        hypotheses = create_candidate_hypotheses(top_mod, mod_conf, evidence)
+        hypotheses = create_candidate_hypotheses(
+            top_mod, mod_conf, evidence, candidates=ml_res.get("candidates", [])
+        )
 
         # 13. Modulation Prediction Structure
         mod_prediction = {
@@ -246,8 +279,12 @@ class SpectraAnalyzer:
             "status": fec_info.get("reason", "Evaluated via Viterbi & Polynomial Metric"),
             "candidate_scheme": fec_info.get("scheme", "None"),
             "evidence_used": [
-                f"Viterbi branch metric check: BER {fec_info.get('ber_before', 0.0)} -> {fec_info.get('ber_after', 0.0)}",
-                fec_info.get("reason", "Viterbi metric evaluated")
+                (
+                    f"Viterbi hypothesis residual: {fec_info.get('residual_codeword_error')}"
+                    if fec_info.get("residual_codeword_error") is not None
+                    else "No validated FEC measurement available"
+                ),
+                fec_info.get("reason", "FEC hypothesis not validated")
             ]
         }
 
@@ -276,14 +313,14 @@ class SpectraAnalyzer:
                 "parameter": "Carrier / Center Freq",
                 "result": f"{parse_meta.get('center_frequency', 0.0) or 0.0:.1f} Hz",
                 "source": parse_meta.get("metadata_source", "Header / SigMF"),
-                "confidence": "100%",
+                "confidence": "Metadata supplied" if parse_meta.get("center_frequency") else "Unknown",
                 "ground_truth": str(gt_dict.get("carrier_freq", "N/A"))
             },
             {
                 "parameter": "Symbol Rate",
-                "result": f"{(sample_rate / 8.0) / 1e3:.1f} kSps (est)",
-                "source": "Cyclostationary Timing Recovery",
-                "confidence": "High",
+                "result": f"{estimated_symbol_rate / 1e3:.1f} kSps (estimated)" if estimated_symbol_rate > 0 else "Unknown",
+                "source": symbol_rate_est.get("method", "Waveform estimator"),
+                "confidence": f"{timing_confidence * 100.0:.1f}%" if estimated_symbol_rate > 0 else "Unknown",
                 "ground_truth": str(gt_dict.get("symbol_rate", "N/A"))
             },
             {
@@ -303,14 +340,14 @@ class SpectraAnalyzer:
             {
                 "parameter": "FEC Scheme",
                 "result": fec_info.get("scheme", "None"),
-                "source": "Convolutional Viterbi Evaluation",
+                "source": "Convolutional-code hypothesis test",
                 "confidence": f"{float(fec_info.get('confidence', 0.0)) * 100:.1f}%",
                 "ground_truth": gt_dict.get("fec_scheme", "None")
             },
             {
                 "parameter": "Interleaving Pattern",
                 "result": interleaver_info.get("pattern", "None"),
-                "source": "Bit Stream Autocorrelation",
+                "source": "Bit-stream periodicity candidate",
                 "confidence": f"{float(interleaver_info.get('confidence', 0.0)) * 100:.1f}%",
                 "ground_truth": gt_dict.get("interleaving_pattern", "None")
             }
@@ -321,11 +358,11 @@ class SpectraAnalyzer:
         explainability_evidence = [
             {
                 "check": "Physical Spectral Occupancy",
-                "detail": f"Bandwidth measured at {bw_val/1e3:.1f} kHz aligns with {top_mod} baud rate."
+                "detail": f"Measured occupied bandwidth: {bw_val/1e3:.1f} kHz. Symbol-rate estimate: {estimated_symbol_rate/1e3:.1f} kSps." if estimated_symbol_rate > 0 else f"Measured occupied bandwidth: {bw_val/1e3:.1f} kHz; symbol rate remains unknown."
             },
             {
                 "check": "Higher-Order Cumulant Test",
-                "detail": f"C40={feat_report.get('cumulants', {}).get('C40', 0.0):.3f}, C42={feat_report.get('cumulants', {}).get('C42', 0.0):.3f} uniquely confirms {top_mod} constellation symmetry."
+                "detail": f"C40={feat_report.get('cumulants', {}).get('C40', 0.0):.3f}, C42={feat_report.get('cumulants', {}).get('C42', 0.0):.3f}; supporting statistics, not unique proof, for {top_mod}."
             },
             {
                 "check": "SNR Floor Consistency",
@@ -333,7 +370,12 @@ class SpectraAnalyzer:
             },
             {
                 "check": "Carrier & Symbol Lock",
-                "detail": "Costas loop and 8 SPS symbol decimator achieved stable phase tracking."
+                "detail": (
+                    f"Coarse frequency estimate {frequency_offset_hz:.2f} Hz; phase estimate "
+                    f"{phase_offset_degrees:.2f} degrees; samples/symbol {sps_est}."
+                    if sps_est >= 2 and timing_confidence >= 0.35
+                    else "No verified carrier/timing lock was established."
+                )
             }
         ]
 
@@ -341,12 +383,16 @@ class SpectraAnalyzer:
             {
                 "feature": "Spectral Bandwidth (99%)",
                 "value": f"{bw_val/1e3:.1f} kHz",
-                "interpretation": f"Bandwidth consistent with modulated symbol rate at {sample_rate/1e6:.2f} MS/s."
+                "interpretation": (
+                    f"Estimated symbol rate {estimated_symbol_rate/1e3:.1f} kSps."
+                    if estimated_symbol_rate > 0 else
+                    "Symbol rate was not reliably estimated."
+                )
             },
             {
                 "feature": "C40 / C42 Higher Cumulants",
                 "value": f"C40={feat_report.get('cumulants', {}).get('C40', 0.0):.2f}, C42={feat_report.get('cumulants', {}).get('C42', 0.0):.2f}",
-                "interpretation": f"Statistical cumulants verify {top_mod} phase cluster distribution."
+                "interpretation": f"Statistical cumulants provide supporting evidence for {top_mod}; they do not uniquely verify it."
             },
             {
                 "feature": "Estimated Channel SNR",
@@ -369,7 +415,10 @@ class SpectraAnalyzer:
             sample_count=sample_count,
             duration_seconds=round(parse_meta.get("duration_seconds", duration_s), 4),
             sample_rate=sample_rate,
-            sample_rate_source="User Override" if sample_rate_override else ("SigMF Header" if "sigmf" in parse_meta.get("format", "").lower() else "Auto-detected"),
+            sample_rate_source=(
+                "User Override" if sample_rate_override else
+                parse_meta.get("sample_rate_source", "Unknown")
+            ),
             center_frequency=parse_meta.get("center_frequency") or 0.0,
             channels=parse_meta.get("channels", 1),
             sample_format=parse_meta.get("datatype", "complex64"),
@@ -388,14 +437,18 @@ class SpectraAnalyzer:
             metadata=metadata,
             snr_db=float(snr_info["snr_db"]),
             occupied_bandwidth_hz=bw_val,
-            estimated_symbol_rate=float(sample_rate / 8.0),
+            estimated_symbol_rate=float(estimated_symbol_rate),
             modulation_candidates=hypotheses,
             top_modulation=top_mod,
             modulation_confidence=mod_conf,
             synchronization_status={
-                "carrier_sync": "Costas Loop Active",
-                "timing_sync": "Symbol Sampled (8 sps)",
-                "frequency_offset_hz": 0.0
+                "carrier_sync": "Coarse frequency-offset candidate (not auto-corrected)" if frequency_confidence >= 0.35 else "Frequency offset not reliably estimated",
+                "timing_sync": f"Estimated {sps_est} samples/symbol" if sps_est >= 2 and timing_confidence >= 0.35 else "Timing not reliably estimated",
+                "frequency_offset_hz": round(frequency_offset_hz, 3),
+                "frequency_confidence": round(frequency_confidence, 3),
+                "phase_offset_degrees": round(phase_offset_degrees, 3),
+                "phase_confidence": round(phase_confidence, 3),
+                "timing_confidence": round(timing_confidence, 3),
             },
             fec_candidate=fec_info,
             interleaving_candidate=interleaver_info,
