@@ -1,9 +1,7 @@
-"""
-SPECTRA Signal Metadata Contract
-"""
+"""SPECTRA Signal Metadata Contract."""
 
 from typing import Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 class SignalMetadata(BaseModel):
@@ -13,10 +11,10 @@ class SignalMetadata(BaseModel):
     file_size_bytes: int = 0
     sample_count: int = 0
     duration_seconds: float = 0.0
-    sample_rate: float = 1000000.0
-    sample_rate_source: str = "Auto-detected"
-    center_frequency: Optional[float] = 0.0
+    sample_rate: float = 0.0
+    sample_rate_source: str = "Unknown"
+    center_frequency: Optional[float] = None
     channels: int = 1
     sample_format: str = "complex64"
     datatype: str = "complex64"
-    metadata_source: str = "Direct Header / Heuristic"
+    metadata_source: str = "Unknown"
