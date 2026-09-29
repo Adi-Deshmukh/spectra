@@ -26,3 +26,15 @@ def test_demodulate_qpsk():
     bits = demodulate_qpsk(symbols)
     assert len(bits) == 8
     assert np.array_equal(bits[:2], [0, 0])
+
+
+def test_unknown_modulation_does_not_fall_back_to_qpsk():
+    from modules.dsp.demodulation import demodulate_signal
+    bits = demodulate_signal(np.array([1 + 1j, -1 - 1j], dtype=np.complex64), "UNKNOWN")
+    assert bits.size == 0
+
+
+def test_unsupported_modulation_is_rejected():
+    from modules.dsp.demodulation import demodulate_signal
+    with pytest.raises(ValueError):
+        demodulate_signal(np.array([1 + 1j], dtype=np.complex64), "16APSK")
