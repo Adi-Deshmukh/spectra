@@ -45,7 +45,8 @@ def parse_iq_file(
     else:
         raise ValueError(f"Unsupported IQ datatype: {detected_type}")
 
-    fs = float(sample_rate_override) if sample_rate_override and sample_rate_override > 0 else 0.0
+    fs = float(sample_rate_override) if sample_rate_override and sample_rate_override > 0 else 1_000_000.0
+    fs_source = "User Override" if sample_rate_override and sample_rate_override > 0 else "Assumed fallback (1 MS/s; not measured)"
     return raw.astype(np.complex64), {
         "format": "IQ",
         "datatype": detected_type,
@@ -53,8 +54,8 @@ def parse_iq_file(
         "total_bytes": total_bytes,
         "sample_count": len(raw),
         "sample_rate": fs,
-        "sample_rate_source": "User Override" if fs else "Unknown (no metadata)",
-        "duration_seconds": (len(raw) / fs) if fs else 0.0,
+        "sample_rate_source": fs_source,
+        "duration_seconds": len(raw) / fs,
         "channels": 2,
-        "metadata_source": "User / Format metadata" if fs else "Unknown",
+        "metadata_source": "User / Format metadata" if sample_rate_override else "Unknown (assumed timing scale)",
     }
