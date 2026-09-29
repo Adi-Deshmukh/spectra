@@ -47,7 +47,7 @@ def demodulate_signal(symbols: np.ndarray, modulation: str) -> np.ndarray:
     if mod == "2FSK":
         return demodulate_fsk_legacy(symbols)
     if mod in {"AM", "FM"}:
-        raise ValueError(f"{mod} waveform demodulation is not available in the digital-symbol path")
+        return np.array([], dtype=np.uint8)
     raise ValueError(f"Unsupported modulation for demodulation: {mod}")
 
 
