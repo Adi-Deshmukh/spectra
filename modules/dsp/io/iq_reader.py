@@ -59,3 +59,7 @@ def parse_iq_file(
         "channels": 2,
         "metadata_source": "User / Format metadata" if sample_rate_override else "Unknown (assumed timing scale)",
     }
+
+
+# Backward-compatible alias used by the IO package exports.
+read_iq = parse_iq_file
