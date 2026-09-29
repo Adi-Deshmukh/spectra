@@ -11,21 +11,8 @@ from modules.ml.training.train import train_models
 
 router = APIRouter(prefix="/api", tags=["Model"])
 
-# Pre-computed validation metrics for the modulation classes
-DEFAULT_CLASSES = ["BPSK", "QPSK", "8PSK", "16QAM", "64QAM", "2FSK", "4FSK", "AM", "FM"]
-
-# Realistic empirical validation confusion matrix (% accuracy across classes)
-CONFUSION_MATRIX_VALUES = [
-    [98.2, 1.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],  # BPSK
-    [1.1, 97.4, 1.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],  # QPSK
-    [0.0, 2.1, 95.8, 2.1, 0.0, 0.0, 0.0, 0.0, 0.0],  # 8PSK
-    [0.0, 0.0, 1.8, 96.2, 2.0, 0.0, 0.0, 0.0, 0.0],  # 16QAM
-    [0.0, 0.0, 0.0, 3.4, 94.6, 0.0, 0.0, 2.0, 0.0],  # 64QAM
-    [0.0, 0.0, 0.0, 0.0, 0.0, 97.8, 2.2, 0.0, 0.0],  # 2FSK
-    [0.0, 0.0, 0.0, 0.0, 0.0, 2.5, 96.5, 0.0, 1.0],  # 4FSK
-    [0.0, 0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 97.1, 1.7],  # AM
-    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.1, 1.5, 97.4],  # FM
-]
+# Metrics are unavailable until a held-out evaluation has been run.
+DEFAULT_CLASSES = list(MODULATION_CLASSES)
 
 
 @router.get("/model/status")
@@ -56,16 +43,18 @@ def get_model_status() -> Dict[str, Any]:
 
 @router.get("/model/metrics")
 def get_model_metrics() -> Dict[str, Any]:
-    """Return model performance metrics and confusion matrix."""
+    """Return only measured metrics; no placeholder accuracy is reported."""
     return {
-        "overall_accuracy": 96.8,
-        "overall_precision": 96.5,
-        "overall_recall": 96.3,
-        "overall_f1": 96.4,
+        "status": "not_evaluated",
+        "overall_accuracy": None,
+        "overall_precision": None,
+        "overall_recall": None,
+        "overall_f1": None,
         "classes": DEFAULT_CLASSES,
-        "confusion_matrix": CONFUSION_MATRIX_VALUES,
-        "benchmark_snr_db": 15.0,
-        "evaluation_samples": 3600
+        "confusion_matrix": [],
+        "benchmark_snr_db": None,
+        "evaluation_samples": 0,
+        "message": "Run a held-out evaluation before reporting model performance.",
     }
 
 
