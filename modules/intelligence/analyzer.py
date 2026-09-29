@@ -158,12 +158,9 @@ class SpectraAnalyzer:
         freq_est = estimate_frequency_offset(norm_signal, sample_rate, modulation_hint=top_mod)
         frequency_offset_hz = float(freq_est.get("offset_hz", 0.0))
         frequency_confidence = float(freq_est.get("confidence", 0.0))
-        synced_signal = recover_carrier(
-            norm_signal,
-            frequency_offset_hz=frequency_offset_hz if frequency_confidence >= 0.35 else 0.0,
-            phase_offset_degrees=0.0,
-            sampling_frequency_hz=sample_rate
-        )
+        # Keep the estimate as a diagnostic candidate. A dominant spectral peak
+        # can be part of the modulation itself, so it is not automatically removed.
+        synced_signal = norm_signal
 
         symbol_rate_est = estimate_symbol_rate(synced_signal, sample_rate, modulation_hint=top_mod)
         estimated_symbol_rate = float(symbol_rate_est.get("symbol_rate_hz", 0.0))
@@ -441,7 +438,7 @@ class SpectraAnalyzer:
             top_modulation=top_mod,
             modulation_confidence=mod_conf,
             synchronization_status={
-                "carrier_sync": "Coarse frequency estimate" if frequency_confidence >= 0.35 else "Frequency offset not reliably estimated",
+                "carrier_sync": "Coarse frequency-offset candidate (not auto-corrected)" if frequency_confidence >= 0.35 else "Frequency offset not reliably estimated",
                 "timing_sync": f"Estimated {sps_est} samples/symbol" if sps_est >= 2 and timing_confidence >= 0.35 else "Timing not reliably estimated",
                 "frequency_offset_hz": round(frequency_offset_hz, 3),
                 "frequency_confidence": round(frequency_confidence, 3),
