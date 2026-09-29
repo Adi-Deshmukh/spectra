@@ -1,4 +1,7 @@
-"""SPECTRA evidence aggregation."""
+"""SPECTRA evidence aggregation.
+
+Strengths are normalized heuristic support values, not calibrated probabilities.
+"""
 
 from __future__ import annotations
 from typing import List, Dict, Any
@@ -16,17 +19,18 @@ def aggregate_evidence(
 ) -> List[Dict[str, Any]]:
     mod_strength = float(max(0.0, min(0.95, mod_conf / 100.0)))
     snr_strength = float(max(0.0, min(0.95, (snr_db + 5.0) / 25.0)))
+    bw_strength = 0.35 if occupied_bw_hz > 0 else 0.0
 
     evidence = [
         {
             "source": "constellation",
-            "observation": f"Constellation feature/classifier support for {top_mod}",
+            "observation": f"Classifier score supporting {top_mod}; not a calibrated probability",
             "strength": round(mod_strength, 3),
         },
         {
             "source": "spectral_psd",
             "observation": f"Measured occupied bandwidth: {occupied_bw_hz/1e3:.1f} kHz",
-            "strength": round(float(max(0.0, min(0.95, 0.25 + occupied_bw_hz > 0.0)), 3),
+            "strength": round(bw_strength, 3),
         },
         {
             "source": "snr_estimator",
