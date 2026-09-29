@@ -279,8 +279,12 @@ class SpectraAnalyzer:
             "status": fec_info.get("reason", "Evaluated via Viterbi & Polynomial Metric"),
             "candidate_scheme": fec_info.get("scheme", "None"),
             "evidence_used": [
-                f"Viterbi branch metric check: BER {fec_info.get('ber_before', 0.0)} -> {fec_info.get('ber_after', 0.0)}",
-                fec_info.get("reason", "Viterbi metric evaluated")
+                (
+                    f"Viterbi hypothesis residual: {fec_info.get('residual_codeword_error')}"
+                    if fec_info.get("residual_codeword_error") is not None
+                    else "No validated FEC measurement available"
+                ),
+                fec_info.get("reason", "FEC hypothesis not validated")
             ]
         }
 
