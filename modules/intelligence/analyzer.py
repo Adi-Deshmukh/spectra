@@ -309,7 +309,7 @@ class SpectraAnalyzer:
                 "parameter": "Carrier / Center Freq",
                 "result": f"{parse_meta.get('center_frequency', 0.0) or 0.0:.1f} Hz",
                 "source": parse_meta.get("metadata_source", "Header / SigMF"),
-                "confidence": "100%",
+                "confidence": "Metadata supplied" if parse_meta.get("center_frequency") else "Unknown",
                 "ground_truth": str(gt_dict.get("carrier_freq", "N/A"))
             },
             {
@@ -336,14 +336,14 @@ class SpectraAnalyzer:
             {
                 "parameter": "FEC Scheme",
                 "result": fec_info.get("scheme", "None"),
-                "source": "Convolutional Viterbi Evaluation",
+                "source": "Convolutional-code hypothesis test",
                 "confidence": f"{float(fec_info.get('confidence', 0.0)) * 100:.1f}%",
                 "ground_truth": gt_dict.get("fec_scheme", "None")
             },
             {
                 "parameter": "Interleaving Pattern",
                 "result": interleaver_info.get("pattern", "None"),
-                "source": "Bit Stream Autocorrelation",
+                "source": "Bit-stream periodicity candidate",
                 "confidence": f"{float(interleaver_info.get('confidence', 0.0)) * 100:.1f}%",
                 "ground_truth": gt_dict.get("interleaving_pattern", "None")
             }
