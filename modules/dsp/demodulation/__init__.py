@@ -6,6 +6,9 @@ from modules.dsp.demodulation.qpsk import demodulate_qpsk
 from modules.dsp.demodulation.bfsk import demodulate_fsk as demodulate_fsk_legacy
 from modules.dsp.demodulation.qam16 import demodulate_16qam
 
+# Backwards-compatible public name used by existing callers/tests.
+demodulate_fsk = demodulate_fsk_legacy
+
 try:
     from modules.dsp.demodulation.psk import demodulate_8psk
 except ImportError:
@@ -55,6 +58,7 @@ __all__ = [
     "demodulate_bpsk",
     "demodulate_qpsk",
     "demodulate_16qam",
+    "demodulate_fsk",
     "demodulate_fsk_general",
     "demodulate_8psk",
     "demodulate_64qam",
