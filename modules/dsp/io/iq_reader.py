@@ -1,7 +1,6 @@
-"""
-SPECTRA IQ Binary File Reader
-"""
+"""SPECTRA raw IQ reader with explicit datatype handling."""
 
+from __future__ import annotations
 import numpy as np
 from typing import Tuple, Dict, Any, Optional
 
@@ -9,64 +8,53 @@ from typing import Tuple, Dict, Any, Optional
 def parse_iq_file(
     file_bytes: bytes,
     datatype: str = "auto",
-    sample_rate_override: Optional[float] = None
+    sample_rate_override: Optional[float] = None,
 ) -> Tuple[np.ndarray, Dict[str, Any]]:
-    """
-    Parse raw IQ binary data into a complex64 NumPy array.
-    Supports datatypes: 'complex64', 'complex128', 'int16', 'float32', 'auto'.
-    """
     total_bytes = len(file_bytes)
-    detected_type = datatype
+    if total_bytes == 0:
+        raise ValueError("IQ input is empty")
 
+    detected_type = datatype
+    confidence = 1.0
     if datatype == "auto":
-        if total_bytes % 8 == 0:
-            detected_type = "complex64"
-        elif total_bytes % 4 == 0:
-            detected_type = "int16"
-        elif total_bytes % 16 == 0:
-            detected_type = "complex128"
-        else:
-            detected_type = "complex64"
+        # File size alone cannot reliably distinguish IQ dtypes. Provide only
+        # a weak suggestion and never pretend it is certain.
+        detected_type = "complex64"
+        confidence = 0.15
 
     if detected_type == "complex64":
-        raw_arr = np.frombuffer(file_bytes, dtype=np.complex64)
+        if total_bytes % 8:
+            raise ValueError("complex64 IQ input size is not divisible by 8 bytes")
+        raw = np.frombuffer(file_bytes, dtype=np.complex64)
     elif detected_type == "complex128":
-        raw_arr = np.frombuffer(file_bytes, dtype=np.complex128).astype(np.complex64)
+        if total_bytes % 16:
+            raise ValueError("complex128 IQ input size is not divisible by 16 bytes")
+        raw = np.frombuffer(file_bytes, dtype=np.complex128).astype(np.complex64)
     elif detected_type == "int16":
-        raw_int = np.frombuffer(file_bytes, dtype=np.int16)
-        if len(raw_int) % 2 != 0:
-            raw_int = raw_int[: len(raw_int) - (len(raw_int) % 2)]
-        i_comp = raw_int[0::2].astype(np.float32) / 32768.0
-        q_comp = raw_int[1::2].astype(np.float32) / 32768.0
-        raw_arr = i_comp + 1j * q_comp
+        vals = np.frombuffer(file_bytes, dtype=np.int16)
+        if len(vals) % 2:
+            raise ValueError("int16 IQ input must contain I/Q pairs")
+        raw = vals[0::2].astype(np.float32) / 32768.0 + 1j * (
+            vals[1::2].astype(np.float32) / 32768.0
+        )
     elif detected_type == "float32":
-        raw_float = np.frombuffer(file_bytes, dtype=np.float32)
-        if len(raw_float) % 2 != 0:
-            raw_float = raw_float[: len(raw_float) - (len(raw_float) % 2)]
-        i_comp = raw_float[0::2]
-        q_comp = raw_float[1::2]
-        raw_arr = i_comp + 1j * q_comp
+        vals = np.frombuffer(file_bytes, dtype=np.float32)
+        if len(vals) % 2:
+            raise ValueError("float32 IQ input must contain I/Q pairs")
+        raw = vals[0::2] + 1j * vals[1::2]
     else:
-        raw_arr = np.frombuffer(file_bytes, dtype=np.complex64)
-        detected_type = "complex64"
+        raise ValueError(f"Unsupported IQ datatype: {detected_type}")
 
-    num_samples = len(raw_arr)
-    sample_rate = sample_rate_override if sample_rate_override and sample_rate_override > 0 else 1000000.0  # Default 1 MS/s
-    duration = num_samples / sample_rate if sample_rate > 0 else 0.0
-
-    metadata = {
+    fs = float(sample_rate_override) if sample_rate_override and sample_rate_override > 0 else 0.0
+    return raw.astype(np.complex64), {
         "format": "IQ",
         "datatype": detected_type,
+        "datatype_confidence": confidence,
         "total_bytes": total_bytes,
-        "sample_count": num_samples,
-        "sample_rate": sample_rate,
-        "sample_rate_source": "User supplied" if sample_rate_override else "Default / Heuristic (1 MS/s)",
-        "duration_seconds": duration,
+        "sample_count": len(raw),
+        "sample_rate": fs,
+        "sample_rate_source": "User Override" if fs else "Unknown (no metadata)",
+        "duration_seconds": (len(raw) / fs) if fs else 0.0,
         "channels": 2,
+        "metadata_source": "User / Format metadata" if fs else "Unknown",
     }
-
-    return raw_arr.astype(np.complex64), metadata
-
-
-# Alias for target naming consistency
-read_iq = parse_iq_file
