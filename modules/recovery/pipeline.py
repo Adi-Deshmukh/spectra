@@ -5,7 +5,7 @@ import numpy as np
 
 from modules.recovery.bit_alignment import generate_alignment_candidates
 from modules.recovery.interleaving.search import generate_interleaver_candidates
-from modules.recovery.fec import evaluate_fec_hypothesis, decode_reed_solomon
+from modules.recovery.fec import evaluate_fec_candidates
 from modules.recovery.correlation.preamble import find_preamble
 
 
@@ -27,9 +27,10 @@ def process_bits(raw_bits: np.ndarray, *, max_alignment: int=8, max_interleaver:
     for a in aligned:
         inter=generate_interleaver_candidates(a["bits"],max_candidates=max_interleaver)
         for cand in inter:
-            fec=evaluate_fec_hypothesis(cand["bits"])
-            score=0.35*float(a["score"])+0.45*(1.0 if fec.get("validated") else 0.0)+0.20*_structure_score(cand["bits"])
-            records.append({"alignment":{"offset":a["offset"],"inverted":a["inverted"]},"interleaver":{k:v for k,v in cand.items() if k not in ("bits",)},"fec":fec,"score":score})
+            fec_bundle=evaluate_fec_candidates(cand["bits"], top_k=4)
+            fec=fec_bundle.get("best", {"scheme":"Unknown","confidence":0.0})
+            score=0.30*float(a["score"])+0.50*float(fec.get("confidence", fec.get("score", 0.0)))+0.20*_structure_score(cand["bits"])
+            records.append({"alignment":{"offset":a["offset"],"inverted":a["inverted"]},"interleaver":{k:v for k,v in cand.items() if k not in ("bits",)},"fec":fec,"fec_candidates":fec_bundle.get("candidates",[]),"score":score})
             if best is None or score>best["score"]:
                 best={"bits":np.asarray(cand["bits"],dtype=np.uint8),"record":records[-1],"score":score}
     corr=find_preamble(best["bits"]) if best else find_preamble(data)
