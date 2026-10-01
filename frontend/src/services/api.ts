@@ -167,6 +167,9 @@ export function normalizeReport(data: any): SignalAnalysisReport {
     ground_truth_validation: data.ground_truth_comparison ?? data.ground_truth_validation ?? null,
     is_demo_signal: Boolean(data.is_demo_signal),
     processing_time_ms: data.processing_time_ms ?? 0,
+    demodulated_bits_sample: Array.isArray(data.demodulated_bits_sample) ? data.demodulated_bits_sample : [],
+    recovery_trace: data.recovery_trace ?? {},
+    final_recovery: data.final_recovery ?? {},
   };
 }
 
