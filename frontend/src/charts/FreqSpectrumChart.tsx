@@ -16,7 +16,9 @@ export const FreqSpectrumChart: React.FC<Props> = ({ chartData, characteristics 
   const fftMagDb = Array.isArray(chartData?.fft_mag_db) ? chartData.fft_mag_db : [];
 
   const isPSD = plotMode === 'psd';
-  const xVals = isPSD ? psdFreqs.map(f => f / 1000) : fftFreqs.map(f => f / 1000); // kHz
+  const normalizedAxis = (characteristics?.frequency_units || '').toLowerCase() === 'cycles/sample';
+  const rawX = isPSD ? psdFreqs : fftFreqs;
+  const xVals = normalizedAxis ? rawX : rawX.map(f => f / 1000);
   const yVals = isPSD ? psdDb : fftMagDb;
 
   const hasData = xVals.length > 0 && yVals.length > 0;
@@ -29,6 +31,7 @@ export const FreqSpectrumChart: React.FC<Props> = ({ chartData, characteristics 
     spectral_flatness: 0,
     spectral_entropy: 0,
     frequency_label: 'Baseband',
+    frequency_units: 'kHz',
   };
 
   return (
@@ -68,19 +71,19 @@ export const FreqSpectrumChart: React.FC<Props> = ({ chartData, characteristics 
         <div className="bg-slate-900/60 p-2 rounded border border-slate-800">
           <span className="text-slate-400 block">Occupied BW (99%)</span>
           <span className="text-cyan-300 font-semibold text-sm">
-            {((chars.occupied_bandwidth_hz ?? 0) / 1000).toFixed(1)} kHz
+            {normalizedAxis ? (chars.occupied_bandwidth_hz ?? 0).toFixed(5) + ' cyc/sample' : ((chars.occupied_bandwidth_hz ?? 0) / 1000).toFixed(1) + ' kHz'}
           </span>
         </div>
         <div className="bg-slate-900/60 p-2 rounded border border-slate-800">
           <span className="text-slate-400 block">Dominant Frequency</span>
           <span className="text-emerald-300 font-semibold text-sm">
-            {((chars.dominant_frequency_hz ?? 0) / 1000).toFixed(1)} kHz
+            {normalizedAxis ? (chars.dominant_frequency_hz ?? 0).toFixed(5) + ' cyc/sample' : ((chars.dominant_frequency_hz ?? 0) / 1000).toFixed(1) + ' kHz'}
           </span>
         </div>
         <div className="bg-slate-900/60 p-2 rounded border border-slate-800">
           <span className="text-slate-400 block">-3dB Bandwidth</span>
           <span className="text-amber-300 font-semibold text-sm">
-            {((chars.bandwidth_3db_hz ?? 0) / 1000).toFixed(1)} kHz
+            {normalizedAxis ? (chars.bandwidth_3db_hz ?? 0).toFixed(5) + ' cyc/sample' : ((chars.bandwidth_3db_hz ?? 0) / 1000).toFixed(1) + ' kHz'}
           </span>
         </div>
         <div className="bg-slate-900/60 p-2 rounded border border-slate-800">
@@ -110,7 +113,7 @@ export const FreqSpectrumChart: React.FC<Props> = ({ chartData, characteristics 
             paper_bgcolor: 'transparent',
             plot_bgcolor: '#0B0F19',
             font: { color: '#94A3B8', size: 10 },
-            xaxis: { title: 'Baseband Frequency (kHz)', gridcolor: '#1E293B' },
+            xaxis: { title: normalizedAxis ? 'Normalized Frequency (cycles/sample)' : 'Baseband Frequency (kHz)', gridcolor: '#1E293B' },
             yaxis: { title: isPSD ? 'Power Density (dB/Hz)' : 'Magnitude (dB)', gridcolor: '#1E293B' },
           }}
           useResizeHandler
