@@ -336,9 +336,13 @@ class SpectraAnalyzer:
             },
             {
                 "parameter": "Occupied Bandwidth",
-                "result": f"{freq_info['characteristics'].get('occupied_bandwidth_hz', 0.0) / 1e3:.1f} kHz",
+                "result": (
+                    f"{freq_info['characteristics'].get('occupied_bandwidth_hz', 0.0) / 1e3:.1f} kHz"
+                    if sample_rate > 0
+                    else f"{freq_info['characteristics'].get('occupied_bandwidth_hz', 0.0):.5f} cycles/sample"
+                ),
                 "source": "Welch 99% PSD Integration",
-                "confidence": "High",
+                "confidence": "High" if sample_rate > 0 else "Relative (absolute Fs unknown)",
                 "ground_truth": "N/A"
             },
             {
