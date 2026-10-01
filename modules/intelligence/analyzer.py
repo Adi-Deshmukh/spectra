@@ -21,6 +21,7 @@ from modules.dsp.synchronization import (recover_carrier, sample_symbols, estima
 from modules.dsp.demodulation import demodulate_signal
 from modules.recovery.interleaving import detect_interleaver_periodicity, deinterleave_matrix
 from modules.recovery.fec import evaluate_fec_hypothesis
+from modules.recovery.pipeline import process_bits
 from modules.recovery.correlation import find_preamble
 from modules.intelligence.evidence import aggregate_evidence
 from modules.intelligence.candidates import create_candidate_hypotheses
@@ -201,22 +202,13 @@ class SpectraAnalyzer:
         except ValueError:
             raw_bits = np.array([], dtype=np.uint8)
 
-        # 8. Interleaver periodicity is a candidate only; do not reorder bits
-        # unless a downstream decoder/frame check validates a specific pattern.
-        interleaver_info = detect_interleaver_periodicity(raw_bits)
-        deinterleaved_bits = raw_bits
-        if interleaver_info.get("validated", False):
-            deinterleaved_bits = deinterleave_matrix(
-                raw_bits,
-                int(interleaver_info.get("rows", 1)),
-                int(interleaver_info.get("cols", 1)),
-            )
-
-        # 9. FEC Evaluation & Decoding
-        fec_info = evaluate_fec_hypothesis(deinterleaved_bits)
-
-        # 10. Correlation & Preamble Search
-        corr_info = find_preamble(deinterleaved_bits)
+        # 8–10. Recovery: alignment -> bounded interleaver hypotheses -> FEC validation -> frame correlation.
+        recovery = process_bits(raw_bits, max_alignment=4, max_interleaver=12)
+        recovery_bits = np.asarray(recovery.get("bits", raw_bits), dtype=np.uint8)
+        interleaver_info = recovery.get("interleaving", {}) or {"pattern": "None / Unvalidated", "confidence": 0.0}
+        fec_info = recovery.get("fec", {}) or {"scheme": "Unknown / Insufficient Evidence", "confidence": 0.0}
+        corr_info = recovery.get("correlation", find_preamble(recovery_bits))
+        deinterleaved_bits = recovery_bits
 
         # 11. Constellation Data Construction
         c_step = max(1, len(norm_signal) // 1500)
@@ -465,7 +457,7 @@ class SpectraAnalyzer:
             },
             fec_candidate=fec_info,
             interleaving_candidate=interleaver_info,
-            demodulated_bits_sample=raw_bits[:64].tolist(),
+            demodulated_bits_sample=recovery_bits[:64].tolist(),
             evidence_breakdown=evidence,
             preprocessing_audit=preprocessing_audit,
             time_domain={
@@ -510,5 +502,16 @@ class SpectraAnalyzer:
             conflicting_evidence=conflicting_evidence,
             is_demo_signal=bool(ground_truth is not None),
             processing_time_ms=0.0,
-            ground_truth_comparison=ground_truth
+            ground_truth_comparison=ground_truth,
+            recovery_trace={
+                "alignment": recovery.get("alignment"),
+                "interleaving": recovery.get("interleaving"),
+                "fec": recovery.get("fec"),
+                "hypotheses": recovery.get("hypotheses", [])[:10],
+            },
+            final_recovery={
+                "status": "candidate recovered" if len(recovery_bits) else "not recovered",
+                "bit_count": int(len(recovery_bits)),
+                "preamble": corr_info,
+            }
         )
