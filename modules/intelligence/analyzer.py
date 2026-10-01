@@ -104,9 +104,10 @@ class SpectraAnalyzer:
 
         # Downsample waveform for smooth UI rendering (up to 1500 points)
         step = max(1, len(norm_signal) // 1500)
-        t_arr = np.arange(0, len(norm_signal), step) / sample_rate if sample_rate > 0 else np.zeros(len(norm_signal[::step]))
+        t_arr = (np.arange(0, len(norm_signal), step) / sample_rate) if sample_rate > 0 else np.arange(0, len(norm_signal), step)
         time_chart_data = {
             "time": t_arr.tolist(),
+            "x_units": "seconds" if sample_rate > 0 else "samples",
             "i": norm_signal.real[::step].tolist(),
             "q": norm_signal.imag[::step].tolist(),
             "magnitude": mag[::step].tolist(),
