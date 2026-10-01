@@ -25,28 +25,28 @@ export const ModelInfoPage: React.FC = () => {
         <div className="glass-card text-center p-4">
           <span className="text-xs text-white/60 uppercase font-mono block">Overall Accuracy</span>
           <span className="text-2xl font-bold text-white font-mono">
-            {metrics ? `${metrics.overall_accuracy}%` : '96.4%'}
+            {metrics?.overall_accuracy != null ? `${metrics.overall_accuracy.toFixed(1)}%` : 'N/A'}
           </span>
         </div>
 
         <div className="glass-card text-center p-4">
           <span className="text-xs text-white/60 uppercase font-mono block">Precision</span>
           <span className="text-2xl font-bold text-white font-mono">
-            {metrics ? `${metrics.overall_precision}%` : '96.5%'}
+            {metrics?.overall_precision != null ? `${metrics.overall_precision.toFixed(1)}%` : 'N/A'}
           </span>
         </div>
 
         <div className="glass-card text-center p-4">
           <span className="text-xs text-white/60 uppercase font-mono block">Recall</span>
           <span className="text-2xl font-bold text-white font-mono">
-            {metrics ? `${metrics.overall_recall}%` : '96.3%'}
+            {metrics?.overall_recall != null ? `${metrics.overall_recall.toFixed(1)}%` : 'N/A'}
           </span>
         </div>
 
         <div className="glass-card text-center p-4">
           <span className="text-xs text-white/60 uppercase font-mono block">F1 Score</span>
           <span className="text-2xl font-bold text-white font-mono">
-            {metrics ? `${metrics.overall_f1}%` : '96.4%'}
+            {metrics?.overall_f1 != null ? `${metrics.overall_f1.toFixed(1)}%` : 'N/A'}
           </span>
         </div>
       </div>
@@ -73,7 +73,7 @@ export const ModelInfoPage: React.FC = () => {
       </div>
 
       {/* Confusion Matrix Table */}
-      {metrics && (
+      {metrics?.status === "evaluated" && metrics.confusion_matrix?.length === metrics.classes?.length && (
         <div className="glass-card p-6 space-y-4">
           <h3 className="text-sm font-semibold text-white uppercase tracking-wider font-mono">
             Empirical Validation Confusion Matrix

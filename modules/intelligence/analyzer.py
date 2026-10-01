@@ -6,22 +6,27 @@ Demodulation, Interleaving, FEC, Correlation, and Evidence Fusion into one pipel
 
 import uuid
 import datetime
+import time
 import numpy as np
 from scipy import stats
 from typing import Dict, Any, Optional
 
 from modules.dsp.io import parse_iq_file, parse_wav_file, parse_sigmf_meta, reconstruct_iq_from_sigmf
 from modules.dsp.preprocessing import remove_dc_offset, normalize_signal
+from modules.dsp.detection.segmentation import detect_signal_regions
+from modules.dsp.synchronization.rrc import matched_filter_rrc
 from modules.dsp.spectrum import analyze_freq_domain, compute_spectrogram, compute_constellation, estimate_snr
 from modules.ml.features import extract_signal_features
 from modules.ml.models.classifier import ModulationClassifierEngine
-from modules.dsp.synchronization import (recover_carrier, sample_symbols, estimate_frequency_offset, estimate_symbol_rate, estimate_phase_offset)
+from modules.dsp.synchronization import (recover_carrier, sample_symbols, estimate_frequency_offset, estimate_symbol_rate, estimate_phase_offset, recover_timing_gardner)
 from modules.dsp.demodulation import demodulate_signal
 from modules.recovery.interleaving import detect_interleaver_periodicity, deinterleave_matrix
 from modules.recovery.fec import evaluate_fec_hypothesis
+from modules.recovery.pipeline import process_bits
 from modules.recovery.correlation import find_preamble
 from modules.intelligence.evidence import aggregate_evidence
 from modules.intelligence.candidates import create_candidate_hypotheses
+from modules.intelligence.hypotheses import prune_candidates
 from contracts import SignalMetadata, Hypothesis, AnalysisResult
 
 
@@ -37,6 +42,7 @@ class SpectraAnalyzer:
         ground_truth: Optional[Dict[str, Any]] = None,
         datatype: str = "auto"
     ) -> AnalysisResult:
+        t_start = time.perf_counter()
         file_ext = filename.lower().split(".")[-1] if "." in filename else ""
 
         # 1. Parsing & Ingestion
@@ -48,12 +54,16 @@ class SpectraAnalyzer:
         else:
             signal, parse_meta = parse_iq_file(file_bytes, datatype or "auto", sample_rate_override)
 
-        sample_rate = float(parse_meta["sample_rate"])
+        sample_rate = float(parse_meta.get("sample_rate") or 0.0)
         sample_count = len(signal)
+        analysis_fs = sample_rate if sample_rate > 0 else 1.0
 
-        # 2. Preprocessing
+        # 2. Preprocessing + signal detection
         clean_signal = remove_dc_offset(signal)
         norm_signal = normalize_signal(clean_signal)
+        signal_regions = detect_signal_regions(norm_signal)
+        primary_region = signal_regions[0] if signal_regions else None
+        analysis_signal = norm_signal[primary_region.start:primary_region.end] if primary_region and primary_region.length >= 128 else norm_signal
 
         # Preprocessing audit
         preprocessing_audit = {
@@ -61,6 +71,8 @@ class SpectraAnalyzer:
             "original_samples": sample_count,
             "preprocessed_samples": len(norm_signal),
             "effective_sample_rate": sample_rate,
+            "signal_regions": [{"start": r.start, "end": r.end, "peak_snr_db": r.peak_snr_db, "confidence": r.confidence} for r in signal_regions],
+            "primary_region": {"start": primary_region.start, "end": primary_region.end} if primary_region else None,
             "peak_magnitude": float(np.max(np.abs(norm_signal))) if len(norm_signal) > 0 else 0.0,
             "rms_magnitude": float(np.sqrt(np.mean(np.abs(norm_signal)**2))) if len(norm_signal) > 0 else 0.0,
             "signal_power_db": float(10 * np.log10(np.mean(np.abs(norm_signal)**2) + 1e-12)) if len(norm_signal) > 0 else 0.0
@@ -101,16 +113,16 @@ class SpectraAnalyzer:
         }
 
         # 4. Spectral & Feature Analysis
-        freq_info = analyze_freq_domain(norm_signal, sample_rate)
-        spectrogram_info = compute_spectrogram(norm_signal, sample_rate)
-        snr_info = estimate_snr(norm_signal)
-        feat_vec, feat_report = extract_signal_features(norm_signal, sample_rate)
+        freq_info = analyze_freq_domain(analysis_signal, analysis_fs)
+        spectrogram_info = compute_spectrogram(analysis_signal, analysis_fs)
+        snr_info = estimate_snr(analysis_signal)
+        feat_vec, feat_report = extract_signal_features(analysis_signal, analysis_fs)
 
         # 5. Multi-Modal ML Classification
         ml_res = self.classifier_engine.classify_signal(
-            iq_signal=norm_signal if parse_meta.get("format") != "WAV" else None,
-            wav_signal=norm_signal if parse_meta.get("format") == "WAV" else None,
-            sample_rate=sample_rate,
+            iq_signal=analysis_signal if parse_meta.get("format") != "WAV" else None,
+            wav_signal=analysis_signal if parse_meta.get("format") == "WAV" else None,
+            sample_rate=analysis_fs,
             conservative_confidence=False
         )
 
@@ -155,22 +167,25 @@ class SpectraAnalyzer:
 
         # 6. Coarse frequency / phase / symbol-rate estimation.
         # This is not a Costas loop or a full timing-recovery PLL.
-        freq_est = estimate_frequency_offset(norm_signal, sample_rate, modulation_hint=top_mod)
+        freq_est = estimate_frequency_offset(analysis_signal, sample_rate if sample_rate > 0 else 1.0, modulation_hint=top_mod)
         frequency_offset_hz = float(freq_est.get("offset_hz", 0.0))
         frequency_confidence = float(freq_est.get("confidence", 0.0))
         # Keep the estimate as a diagnostic candidate. A dominant spectral peak
         # can be part of the modulation itself, so it is not automatically removed.
         synced_signal = norm_signal
 
-        symbol_rate_est = estimate_symbol_rate(synced_signal, sample_rate, modulation_hint=top_mod)
+        symbol_rate_est = estimate_symbol_rate(synced_signal, sample_rate if sample_rate > 0 else None, modulation_hint=top_mod)
         estimated_symbol_rate = float(symbol_rate_est.get("symbol_rate_hz", 0.0))
         sps_est = int(symbol_rate_est.get("samples_per_symbol", 0))
         timing_confidence = float(symbol_rate_est.get("confidence", 0.0))
-        symbols = (
-            sample_symbols(synced_signal, samples_per_symbol=sps_est)
-            if sps_est >= 2 and timing_confidence >= 0.35
-            else np.array([], dtype=np.complex64)
-        )
+        symbols = np.array([], dtype=np.complex64)
+        timing_error = 0.0
+        if sps_est >= 2 and timing_confidence >= 0.35:
+            filtered = matched_filter_rrc(synced_signal, float(sps_est), rolloff=0.35)
+            symbols, timing_error = recover_timing_gardner(filtered, float(sps_est), max_symbols=200000)
+            if len(symbols) == 0:
+                symbols = sample_symbols(filtered, samples_per_symbol=sps_est)
+
 
         phase_est = estimate_phase_offset(symbols, modulation_hint=top_mod)
         phase_offset_degrees = float(phase_est.get("offset_degrees", 0.0))
@@ -189,22 +204,19 @@ class SpectraAnalyzer:
         except ValueError:
             raw_bits = np.array([], dtype=np.uint8)
 
-        # 8. Interleaver periodicity is a candidate only; do not reorder bits
-        # unless a downstream decoder/frame check validates a specific pattern.
-        interleaver_info = detect_interleaver_periodicity(raw_bits)
-        deinterleaved_bits = raw_bits
-        if interleaver_info.get("validated", False):
-            deinterleaved_bits = deinterleave_matrix(
-                raw_bits,
-                int(interleaver_info.get("rows", 1)),
-                int(interleaver_info.get("cols", 1)),
-            )
-
-        # 9. FEC Evaluation & Decoding
-        fec_info = evaluate_fec_hypothesis(deinterleaved_bits)
-
-        # 10. Correlation & Preamble Search
-        corr_info = find_preamble(deinterleaved_bits)
+        # 8–10. Recovery: alignment -> bounded interleaver hypotheses -> FEC validation -> frame correlation.
+        recovery = process_bits(raw_bits, max_alignment=4, max_interleaver=12)
+        recovery_bits = np.asarray(recovery.get("bits", raw_bits), dtype=np.uint8)
+        inter_raw = recovery.get("interleaving", {}) or {}
+        interleaver_info = {
+            "pattern": inter_raw.get("type", inter_raw.get("pattern", "None / Unvalidated")),
+            "confidence": float(inter_raw.get("confidence", inter_raw.get("score", 0.0))),
+            "parameters": inter_raw.get("parameters", {}),
+            "reason": "Selected by bounded downstream FEC/frame validation." if inter_raw.get("type") else "No validated interleaver hypothesis."
+        }
+        fec_info = recovery.get("fec", {}) or {"scheme": "Unknown / Insufficient Evidence", "confidence": 0.0}
+        corr_info = recovery.get("correlation", find_preamble(recovery_bits))
+        deinterleaved_bits = recovery_bits
 
         # 11. Constellation Data Construction
         c_step = max(1, len(norm_signal) // 1500)
@@ -332,15 +344,19 @@ class SpectraAnalyzer:
             },
             {
                 "parameter": "Occupied Bandwidth",
-                "result": f"{freq_info['characteristics'].get('occupied_bandwidth_hz', 0.0) / 1e3:.1f} kHz",
+                "result": (
+                    f"{freq_info['characteristics'].get('occupied_bandwidth_hz', 0.0) / 1e3:.1f} kHz"
+                    if sample_rate > 0
+                    else f"{freq_info['characteristics'].get('occupied_bandwidth_hz', 0.0):.5f} cycles/sample"
+                ),
                 "source": "Welch 99% PSD Integration",
-                "confidence": "High",
+                "confidence": "High" if sample_rate > 0 else "Relative (absolute Fs unknown)",
                 "ground_truth": "N/A"
             },
             {
                 "parameter": "FEC Scheme",
                 "result": fec_info.get("scheme", "None"),
-                "source": "Convolutional-code hypothesis test",
+                "source": "Bounded multi-family FEC hypothesis testing",
                 "confidence": f"{float(fec_info.get('confidence', 0.0)) * 100:.1f}%",
                 "ground_truth": gt_dict.get("fec_scheme", "None")
             },
@@ -366,7 +382,7 @@ class SpectraAnalyzer:
             },
             {
                 "check": "SNR Floor Consistency",
-                "detail": f"Estimated SNR of {snr_info['snr_db']} dB provides sufficient margin for confident classification."
+                "detail": f"Estimated SNR of {snr_info['snr_db']} dB; confidence should be interpreted alongside the classifier and downstream validation evidence."
             },
             {
                 "check": "Carrier & Symbol Lock",
@@ -382,7 +398,7 @@ class SpectraAnalyzer:
         analysis_evidence = [
             {
                 "feature": "Spectral Bandwidth (99%)",
-                "value": f"{bw_val/1e3:.1f} kHz",
+                "value": (f"{bw_val/1e3:.1f} kHz" if sample_rate > 0 else f"{bw_val:.5f} cycles/sample"),
                 "interpretation": (
                     f"Estimated symbol rate {estimated_symbol_rate/1e3:.1f} kSps."
                     if estimated_symbol_rate > 0 else
@@ -449,10 +465,11 @@ class SpectraAnalyzer:
                 "phase_offset_degrees": round(phase_offset_degrees, 3),
                 "phase_confidence": round(phase_confidence, 3),
                 "timing_confidence": round(timing_confidence, 3),
+                "timing_error_metric": round(float(timing_error), 6),
             },
             fec_candidate=fec_info,
             interleaving_candidate=interleaver_info,
-            demodulated_bits_sample=raw_bits[:64].tolist(),
+            demodulated_bits_sample=recovery_bits[:64].tolist(),
             evidence_breakdown=evidence,
             preprocessing_audit=preprocessing_audit,
             time_domain={
@@ -468,7 +485,8 @@ class SpectraAnalyzer:
                     "spectral_bandwidth_hz": float(freq_info["characteristics"].get("spectral_bandwidth_hz", 0.0)),
                     "spectral_flatness": float(freq_info["characteristics"].get("spectral_flatness", 0.0)),
                     "spectral_entropy": float(feat_report.get("frequency_domain", {}).get("spectral_entropy", 0.0)),
-                    "frequency_label": "Baseband complex" if parse_meta.get("format") != "WAV" else "Audio baseband"
+                    "frequency_label": ("Baseband complex" if parse_meta.get("format") != "WAV" else "Audio baseband") if sample_rate > 0 else "Normalized frequency (absolute Fs unknown)",
+                    "frequency_units": "kHz" if sample_rate > 0 else "cycles/sample"
                 },
                 "chart_data": freq_info["chart_data"]
             },
@@ -496,6 +514,20 @@ class SpectraAnalyzer:
             analysis_evidence=analysis_evidence,
             conflicting_evidence=conflicting_evidence,
             is_demo_signal=bool(ground_truth is not None),
-            processing_time_ms=0.0,
-            ground_truth_comparison=ground_truth
+            processing_time_ms=round((time.perf_counter() - t_start) * 1000.0, 2),
+            ground_truth_comparison=ground_truth,
+            recovery_trace={
+                "alignment": recovery.get("alignment"),
+                "interleaving": recovery.get("interleaving"),
+                "fec": recovery.get("fec"),
+                "hypotheses": recovery.get("hypotheses", [])[:10],
+            },
+            final_recovery={
+                "status": (
+                    "validated recovery candidate" if recovery.get("fec", {}).get("decoder_valid") or float((corr_info or {}).get("peak_correlation", 0.0)) >= 0.75
+                    else "bits recovered; payload unvalidated"
+                ) if len(recovery_bits) else "not recovered",
+                "bit_count": int(len(recovery_bits)),
+                "preamble": corr_info,
+            }
         )

@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { Upload, FileText, CheckCircle2, Download, AlertCircle, RefreshCw, Cpu, Layers, Sparkles, Radio } from 'lucide-react';
-import { analyzeSignalFiles, exportReportPDF } from '../services/api';
+import { analyzeSignalFiles, exportReportPDF, recoverAudio } from '../services/api';
 import type { SignalAnalysisReport } from '../types/signal';
 import { TimeDomainChart } from '../charts/TimeDomainChart';
 import { FreqSpectrumChart } from '../charts/FreqSpectrumChart';
 import { SpectrogramChart } from '../charts/SpectrogramChart';
 import { ConstellationChart } from '../charts/ConstellationChart';
+import { PipelineStageRail } from '../components/PipelineStageRail';
 
 interface Props {
   currentReport: SignalAnalysisReport | null;
@@ -30,6 +31,7 @@ export const AnalyzePage: React.FC<Props> = ({ currentReport, setCurrentReport, 
   const [datatype, setDatatype] = useState<string>('auto');
   const [sampleRateOverride, setSampleRateOverride] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
 
   const readSigmfPreflight = async (dataFile: File, metaFile: File) => {
     try {
@@ -120,6 +122,18 @@ export const AnalyzePage: React.FC<Props> = ({ currentReport, setCurrentReport, 
     } catch (err) {
       alert('Failed to export PDF report.');
     }
+  };
+
+  const handleRecoverAudio = async () => {
+    const file = iqFile || wavFile;
+    const mod = currentReport?.modulation_prediction.prediction || '';
+    const fs = currentReport?.metadata.sample_rate || 0;
+    if (!file || !['AM','FM'].includes(mod)) return;
+    try {
+      const blob = await recoverAudio(file, mod, fs, datatype);
+      if (audioUrl) URL.revokeObjectURL(audioUrl);
+      setAudioUrl(URL.createObjectURL(blob));
+    } catch (err: any) { setErrorMsg(err.message || 'Audio recovery failed.'); }
   };
 
   const handleExportJSON = () => {
@@ -354,6 +368,12 @@ export const AnalyzePage: React.FC<Props> = ({ currentReport, setCurrentReport, 
             </div>
 
             <div className="bg-white/10/80 border border-white/20/80 p-3 rounded-lg text-right">
+              {['AM','FM'].includes(currentReport.modulation_prediction.prediction) && currentReport.metadata.sample_rate > 0 && (
+                <div className="mb-2 flex items-center justify-end gap-2">
+                  <button onClick={handleRecoverAudio} className="text-[10px] px-2.5 py-1.5 rounded-md border border-cyan-400/40 bg-cyan-400/10 hover:bg-cyan-400/20 text-cyan-200 font-semibold">Recover audio</button>
+                  {audioUrl && <audio controls src={audioUrl} className="h-8 max-w-[220px]" />}
+                </div>
+              )}
               <span className="text-[10px] text-white/60 uppercase font-mono block">Inferred Modulation</span>
               <span className="text-xl font-bold text-white font-mono">
                 {currentReport.modulation_prediction.prediction}
@@ -363,6 +383,15 @@ export const AnalyzePage: React.FC<Props> = ({ currentReport, setCurrentReport, 
               </span>
             </div>
           </div>
+
+          <PipelineStageRail
+            sampleRateKnown={currentReport.metadata.sample_rate > 0}
+            hasSignal={(currentReport.preprocessing_audit.signal_regions?.length ?? 0) > 0}
+            timingKnown={Boolean(currentReport.constellation.timing.reliable)}
+            modulation={currentReport.modulation_prediction.prediction}
+            bits={currentReport.demodulated_bits_sample?.length ?? 0}
+            fec={currentReport.fec_detection.result}
+          />
 
           <div className={`glass-card p-5 space-y-3 ${currentReport.conflicting_evidence ? 'border-amber-600/70' : ''}`}>
             <div className="flex items-center justify-between gap-3">
