@@ -4,6 +4,7 @@ FastAPI + Uvicorn Application Server
 """
 
 import os
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -11,10 +12,19 @@ from backend.api import analyze_router, generate_router, history_router, export_
 from backend.database.database import init_db
 from modules.ml.generation import save_synthetic_dataset
 
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    if os.getenv("SPECTRA_GENERATE_DEMOS", "0") == "1":
+        save_synthetic_dataset(DATA_DIR)
+    yield
+
+
 app = FastAPI(
     title="SPECTRA — Signal Intelligence Platform",
     description="Automated Analysis of .IQ and .WAV Files for NTRO (SIH 2026 Problem Statement 26147)",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -32,13 +42,6 @@ app.include_router(export_router)
 app.include_router(model_router)
 
 DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "data", "synthetic")
-
-
-@app.on_event("startup")
-def startup_event():
-    init_db()
-    if os.getenv("SPECTRA_GENERATE_DEMOS", "0") == "1":
-        save_synthetic_dataset(DATA_DIR)
 
 
 @app.get("/healthz")
