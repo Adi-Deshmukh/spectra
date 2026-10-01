@@ -19,7 +19,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[origin.strip() for origin in os.getenv("SPECTRA_CORS_ORIGINS", "*").split(",") if origin.strip()],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -37,10 +37,10 @@ DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "data", "synthetic")
 @app.on_event("startup")
 def startup_event():
     init_db()
-    save_synthetic_dataset(DATA_DIR)
+    if os.getenv("SPECTRA_GENERATE_DEMOS", "0") == "1":\n        save_synthetic_dataset(DATA_DIR)
 
 
-@app.get("/")
+@app.get("/healthz")\ndef healthz():\n    return {"status": "ok", "service": "spectra-api"}\n\n\n@app.get("/")
 def root():
     return {
         "platform": "SPECTRA",
