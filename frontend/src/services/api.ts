@@ -1,6 +1,6 @@
 import type { SignalAnalysisReport, HistoryRecord } from '../types/signal';
 
-const API_BASE = 'http://localhost:8000/api';
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000') + '/api';
 
 /**
  * Normalizes any partial or backend response to guarantee all SignalAnalysisReport fields exist.
