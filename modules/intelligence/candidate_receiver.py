@@ -54,7 +54,7 @@ def run_modulation_candidates(symbols: np.ndarray, candidates:list[dict[str,Any]
         ml_score=float(cand.get("confidence_pct",0.0))/100.0
         # Downstream evidence has more weight than the classifier when available.
         score=0.45*ml_score+0.55*rec_score
-        results.append({"modulation":mod,"ml_score":float(cand.get("confidence_pct",0.0)),"status":"tested","raw_bits":raw,"recovery":recovery,"score":score})
+        results.append({"modulation":mod,"ml_score":float(cand.get("confidence_pct",0.0)),"status":"tested","raw_bits":raw,"recovery":recovery,"symbols":candidate_symbols,"score":score})
     results.sort(key=lambda x:float(x.get("score",0.0)),reverse=True)
     best=results[0] if results else {"modulation":"UNKNOWN","score":0.0,"raw_bits":np.array([],dtype=np.uint8),"recovery":None}
-    return {"tested_candidates":[{k:v for k,v in r.items() if k not in ("raw_bits",)} for r in results],"best":best,"beam_size":len(selected)}
+    return {"tested_candidates":[{k:v for k,v in r.items() if k not in ("raw_bits","symbols")} for r in results],"best":best,"beam_size":len(selected)}
