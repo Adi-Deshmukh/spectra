@@ -7,6 +7,7 @@ from modules.recovery.fec.convolutional import evaluate_fec_hypothesis
 from modules.recovery.fec.reed_solomon import decode_reed_solomon
 from modules.recovery.fec.ldpc import decode_ldpc_min_sum
 from modules.recovery.fec.concatenated import decode_concatenated
+from modules.recovery.fec.detector import evaluate_fec_candidates
 from modules.recovery.metrics.ber import calculate_ber
 
 __all__ = [
@@ -16,4 +17,5 @@ __all__ = [
     "decode_reed_solomon",
     "decode_ldpc_min_sum",
     "decode_concatenated",
+    "evaluate_fec_candidates",
 ]
