@@ -18,7 +18,7 @@ def evaluate_fec_candidates(bits: np.ndarray, *, max_rs_nsym: tuple[int,...]=(8,
             except Exception as exc:
                 res={"valid":False,"available":False,"reason":str(exc)}
             score=1.0 if res.get("valid") else 0.0
-            candidates.append({"scheme":f"Reed-Solomon(nsym={nsym})","family":"Reed-Solomon","confidence":score,"decoder_valid":bool(res.get("valid")),"reason":res.get("reason",""),"score":score})
+            candidates.append({"scheme":f"Reed-Solomon(nsym={nsym})","family":"Reed-Solomon","confidence":score,"decoder_valid":bool(res.get("valid")),"reason":res.get("reason",""),"decoded_bits":res.get("corrected_bits",np.array([],dtype=np.uint8)).tolist() if res.get("valid") else [],"score":score})
     candidates.append({"scheme":"LDPC","family":"LDPC","confidence":0.0,"decoder_valid":False,"reason":"Parity-check matrix/profile required for blind decoding","score":0.0})
     candidates.append({"scheme":"Concatenated","family":"Concatenated","confidence":0.0,"decoder_valid":False,"reason":"Component code/profile required","score":0.0})
     def score(c):

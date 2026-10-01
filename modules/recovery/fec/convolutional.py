@@ -16,6 +16,7 @@ def evaluate_fec_hypothesis(bits: np.ndarray) -> Dict[str, Any]:
             "decoder_valid": False,
             "validated": False,
             "residual_codeword_error": None,
+            "decoded_bits": [],
             "reason": "Need at least 64 even-length bits",
         }
 
@@ -35,6 +36,7 @@ def evaluate_fec_hypothesis(bits: np.ndarray) -> Dict[str, Any]:
         "residual_codeword_error": round(residual, 4),
         "ber_before": round(residual, 4),
         "ber_after": None,
+        "decoded_bits": decoded.tolist(),
         "reason": (
             f"Viterbi trellis is self-consistent; residual codeword error {residual:.3f}"
             if validated

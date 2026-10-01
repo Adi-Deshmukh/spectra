@@ -30,6 +30,7 @@ export interface TimeChartData {
   magnitude: number[];
   phase: number[];
   finite_point_count?: number;
+  x_units?: string;
 }
 
 export interface FreqCharacteristics {
@@ -41,6 +42,7 @@ export interface FreqCharacteristics {
   spectral_flatness: number;
   spectral_entropy: number;
   frequency_label: string;
+  frequency_units?: string;
 }
 
 export interface FreqChartData {
