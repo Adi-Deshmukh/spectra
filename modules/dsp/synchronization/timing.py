@@ -50,7 +50,7 @@ def estimate_symbol_rate(iq: np.ndarray, sample_rate: float|None, modulation_hin
     separation=max(0.0,best_corr-second)
     conf=float(np.clip((best_corr+0.15)/0.8,0,1)*np.clip(0.2+8*separation,0,1)*0.95)
     if conf<0.35:return {"symbol_rate_hz":0.0,"samples_per_symbol":0,"confidence":round(conf,3),"method":"Envelope/transition periodicity (no reliable lock)","candidate_sps":int(best_sps)}
-    return {"symbol_rate_hz":float(fs/best) if fs>0 else 0.0,"samples_per_symbol":int(best_sps),"confidence":round(conf,3),"method":"Envelope/transition periodicity (integer-SPS estimate)","candidate_sps":int(best),"sample_domain_only":fs<=0}
+    return {"symbol_rate_hz":float(fs/best_sps) if fs>0 else 0.0,"samples_per_symbol":int(best_sps),"confidence":round(conf,3),"method":"Envelope/transition periodicity (integer-SPS estimate)","candidate_sps":int(best_sps),"sample_domain_only":fs<=0}
 
 
 def _interp_complex(x: np.ndarray, t: float) -> complex:
