@@ -105,10 +105,10 @@ def _apply_fec(bits:np.ndarray,fec:str,rng:np.random.Generator)->tuple[np.ndarra
 def _map_symbols(bits:np.ndarray,mod:str)->tuple[np.ndarray,int]:
     name=mod.upper(); b=np.asarray(bits,dtype=np.uint8)&1
     if name=="BPSK":
-        return (2*b[:len(b)].astype(np.int8)-1).astype(np.complex64),1
+        return (1-2*b[:len(b)].astype(np.int8)).astype(np.complex64),1
     if name=="QPSK":
         n=(len(b)//2)*2;b=b[:n].reshape(-1,2)
-        i=2*b[:,0].astype(np.int8)-1;q=2*b[:,1].astype(np.int8)-1
+        i=1-2*b[:,0].astype(np.int8);q=1-2*b[:,1].astype(np.int8)
         return ((i+1j*q)/np.sqrt(2)).astype(np.complex64),2
     if name=="8PSK":
         n=(len(b)//3)*3;v=b[:n].reshape(-1,3);idx=v[:,0]*4+v[:,1]*2+v[:,2]
@@ -117,10 +117,16 @@ def _map_symbols(bits:np.ndarray,mod:str)->tuple[np.ndarray,int]:
         m=16 if name=="16QAM" else 64;k=4 if m==16 else 6;n=(len(b)//k)*k;v=b[:n].reshape(-1,k)
         levels=np.array([-3,-1,1,3]) if m==16 else np.array([-7,-5,-3,-1,1,3,5,7])
         half=k//2
-        ii=(v[:,:half]*(2**np.arange(half-1,-1,-1))).sum(1)
-        qq=(v[:,half:]*(2**np.arange(half-1,-1,-1))).sum(1)
-        i=levels[(ii ^ (ii>>1)).astype(int)]
-        q=levels[(qq ^ (qq>>1)).astype(int)]
+        ii=(v[:,:half]*(2**np.arange(half-1,-1,-1))).sum(1).astype(int)
+        qq=(v[:,half:]*(2**np.arange(half-1,-1,-1))).sum(1).astype(int)
+        if m==16:
+            gray_to_level=np.array([-3,-1,3,1])
+            i=gray_to_level[ii]
+            q=gray_to_level[qq]
+        else:
+            gray_to_level=np.array([-7,-5,-1,-3,7,5,1,3])
+            i=gray_to_level[ii]
+            q=gray_to_level[qq]
         scale=np.sqrt(10 if m==16 else 42)
         return ((i+1j*q)/scale).astype(np.complex64),k
     raise ValueError(f"Unsupported digital modulation: {mod}")
