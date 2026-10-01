@@ -41,3 +41,9 @@ def process_bits(raw_bits: np.ndarray, *, max_alignment: int=8, max_interleaver:
         "bits": best["bits"] if best else data,
         "hypotheses": sorted(records,key=lambda x:x["score"],reverse=True)[:10],
     }
+
+
+class RecoveryPipeline:
+    """Compatibility wrapper around the adaptive recovery engine."""
+    def process_bits(self, raw_bits: np.ndarray) -> Dict[str, Any]:
+        return process_bits(raw_bits)
