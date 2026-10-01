@@ -73,7 +73,7 @@ export const ModelInfoPage: React.FC = () => {
       </div>
 
       {/* Confusion Matrix Table */}
-      {metrics && (
+      {metrics?.status === "evaluated" && metrics.confusion_matrix?.length === metrics.classes?.length && (
         <div className="glass-card p-6 space-y-4">
           <h3 className="text-sm font-semibold text-white uppercase tracking-wider font-mono">
             Empirical Validation Confusion Matrix
