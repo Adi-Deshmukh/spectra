@@ -12,7 +12,7 @@ from scipy import stats
 from typing import Dict, Any, Optional
 
 from modules.dsp.io import parse_iq_file, parse_wav_file, parse_sigmf_meta, reconstruct_iq_from_sigmf
-from modules.dsp.preprocessing import remove_dc_offset, normalize_signal
+from modules.dsp.preprocessing import remove_dc_offset, normalize_signal, channelize
 from modules.dsp.detection.segmentation import detect_signal_regions
 from modules.dsp.synchronization.rrc import matched_filter_rrc
 from modules.dsp.spectrum import analyze_freq_domain, compute_spectrogram, compute_constellation, estimate_snr
@@ -169,14 +169,27 @@ class SpectraAnalyzer:
 
         # 6. Coarse frequency / phase / symbol-rate estimation.
         # This is not a Costas loop or a full timing-recovery PLL.
-        freq_est = estimate_frequency_offset(analysis_signal, sample_rate if sample_rate > 0 else 1.0, modulation_hint=top_mod)
-        frequency_offset_hz = float(freq_est.get("offset_hz", 0.0))
-        frequency_confidence = float(freq_est.get("confidence", 0.0))
-        # Keep the estimate as a diagnostic candidate. A dominant spectral peak
-        # can be part of the modulation itself, so it is not automatically removed.
-        synced_signal = norm_signal
+        if sample_rate > 0:
+            freq_est = estimate_frequency_offset(analysis_signal, sample_rate, modulation_hint=top_mod)
+            frequency_offset_hz = float(freq_est.get("offset_hz", 0.0))
+            frequency_confidence = float(freq_est.get("confidence", 0.0))
+        else:
+            freq_est = {"offset_hz": 0.0, "confidence": 0.0, "method": "Absolute Fs unknown"}
+            frequency_offset_hz = 0.0
+            frequency_confidence = 0.0
+        # A strong, narrowband offset is suitable for channelization. Baseband
+        # signals and wide signals are left untouched to avoid removing useful
+        # modulation content.
+        dominant_hz = float(freq_info.get("characteristics", {}).get("dominant_frequency_hz", 0.0))
+        bw_hz = float(freq_info.get("characteristics", {}).get("occupied_bandwidth_hz", 0.0))
+        receiver_signal = analysis_signal
+        receiver_fs = sample_rate
+        channel_info = {"applied": False, "reason": "Not enough absolute metadata for channelization"}
+        if sample_rate > 0 and bw_hz > 0 and abs(dominant_hz) > 0.25 * bw_hz:
+            receiver_signal, receiver_fs, channel_info = channelize(analysis_signal, sample_rate, dominant_hz, bw_hz)
+        synced_signal = receiver_signal
 
-        symbol_rate_est = estimate_symbol_rate(synced_signal, sample_rate if sample_rate > 0 else None, modulation_hint=top_mod)
+        symbol_rate_est = estimate_symbol_rate(synced_signal, receiver_fs if receiver_fs > 0 else None, modulation_hint=top_mod)
         estimated_symbol_rate = float(symbol_rate_est.get("symbol_rate_hz", 0.0))
         sps_est = int(symbol_rate_est.get("samples_per_symbol", 0))
         timing_confidence = float(symbol_rate_est.get("confidence", 0.0))
@@ -194,7 +207,7 @@ class SpectraAnalyzer:
             symbols,
             ml_res.get("candidates", []),
             sample_rate=sample_rate,
-            symbol_rate=estimated_symbol_rate,
+            symbol_rate=estimated_symbol_rate or (receiver_fs / sps_est if receiver_fs > 0 and sps_est else 0.0),
         )
         best_mod_candidate = candidate_bundle.get("best", {})
         if best_mod_candidate.get("status") == "tested" and best_mod_candidate.get("score", 0.0) > 0.45:
@@ -474,6 +487,7 @@ class SpectraAnalyzer:
                 "phase_confidence": round(phase_confidence, 3),
                 "timing_confidence": round(timing_confidence, 3),
                 "timing_error_metric": round(float(timing_error), 6),
+                "channelizer": channel_info,
             },
             fec_candidate=fec_info,
             interleaving_candidate=interleaver_info,
