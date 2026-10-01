@@ -8,6 +8,7 @@ import os
 import json
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Response
 from typing import Optional
+from starlette.concurrency import run_in_threadpool
 
 from modules.intelligence import SpectraAnalyzer
 from backend.api.export import generate_pdf_report
@@ -15,6 +16,7 @@ from backend.database.database import save_analysis_record
 from modules.ml.generation import generate_synthetic_rf_signal, save_synthetic_dataset
 
 router = APIRouter(prefix="/api/analyze", tags=["Analyze"])
+MAX_UPLOAD_BYTES = int(os.getenv("SPECTRA_MAX_UPLOAD_MB", "128")) * 1024 * 1024
 analyzer = SpectraAnalyzer(model_dir="data/models")
 
 DEMO_MAP = {
@@ -44,7 +46,11 @@ async def analyze_uploaded_file(
         if not target_file:
             raise HTTPException(status_code=400, detail="No signal file was provided for analysis.")
 
+        if target_file.size is not None and target_file.size > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail=f"Signal file exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit.")
         file_bytes = await target_file.read()
+        if len(file_bytes) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail=f"Signal file exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit.")
         filename = target_file.filename or "signal.iq"
 
         # If SigMF metadata was uploaded alongside data, parse parameters
@@ -66,12 +72,13 @@ async def analyze_uploaded_file(
             except Exception:
                 pass
 
-        res = analyzer.analyze_file(
-            file_bytes=file_bytes,
-            filename=filename,
-            sample_rate_override=effective_sr,
-            ground_truth=sigmf_ground_truth,
-            datatype=datatype
+        res = await run_in_threadpool(
+            analyzer.analyze_file,
+            file_bytes,
+            filename,
+            effective_sr,
+            sigmf_ground_truth,
+            datatype,
         )
         elapsed_ms = (time.time() - t0) * 1000.0
 
