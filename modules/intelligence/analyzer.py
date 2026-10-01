@@ -23,6 +23,7 @@ from modules.dsp.demodulation import demodulate_signal
 from modules.recovery.interleaving import detect_interleaver_periodicity, deinterleave_matrix
 from modules.recovery.fec import evaluate_fec_hypothesis
 from modules.recovery.pipeline import process_bits
+from modules.recovery.payload import inspect_payload
 from modules.recovery.correlation import find_preamble
 from modules.intelligence.evidence import aggregate_evidence
 from modules.intelligence.candidates import create_candidate_hypotheses
@@ -209,6 +210,9 @@ class SpectraAnalyzer:
             recovery = process_bits(raw_bits, max_alignment=4, max_interleaver=12)
         recovery = recovery or {"alignment": None, "interleaving": {}, "fec": {"scheme": "Unknown / Insufficient Evidence", "confidence": 0.0}, "correlation": find_preamble(raw_bits), "bits": raw_bits, "hypotheses": []}
         recovery_bits = np.asarray(recovery.get("bits", raw_bits), dtype=np.uint8)
+        decoded_bits = np.asarray(recovery.get("decoded_bits", []), dtype=np.uint8)
+        payload_bits = decoded_bits if len(decoded_bits) > 0 and bool(fec_info.get("decoder_valid")) else recovery_bits
+        payload_info = inspect_payload(payload_bits)
         inter_raw = recovery.get("interleaving", {}) or {}
         interleaver_info = {
             "pattern": inter_raw.get("type", inter_raw.get("pattern", "None / Unvalidated")),
@@ -533,5 +537,6 @@ class SpectraAnalyzer:
                 ) if len(recovery_bits) else "not recovered",
                 "bit_count": int(len(recovery_bits)),
                 "preamble": corr_info,
+                "payload": payload_info,
             }
         )
