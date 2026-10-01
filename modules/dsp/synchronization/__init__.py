@@ -13,6 +13,7 @@ from modules.dsp.synchronization.timing import (
     estimate_timing_offset,
     estimate_symbol_rate,
     sample_symbols,
+    recover_timing_gardner,
 )
 
 __all__ = [
@@ -24,4 +25,5 @@ __all__ = [
     "estimate_timing_offset",
     "estimate_symbol_rate",
     "sample_symbols",
+    "recover_timing_gardner",
 ]
