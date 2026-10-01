@@ -6,6 +6,7 @@ Demodulation, Interleaving, FEC, Correlation, and Evidence Fusion into one pipel
 
 import uuid
 import datetime
+import time
 import numpy as np
 from scipy import stats
 from typing import Dict, Any, Optional
@@ -41,6 +42,7 @@ class SpectraAnalyzer:
         ground_truth: Optional[Dict[str, Any]] = None,
         datatype: str = "auto"
     ) -> AnalysisResult:
+        t_start = time.perf_counter()
         file_ext = filename.lower().split(".")[-1] if "." in filename else ""
 
         # 1. Parsing & Ingestion
@@ -205,7 +207,13 @@ class SpectraAnalyzer:
         # 8–10. Recovery: alignment -> bounded interleaver hypotheses -> FEC validation -> frame correlation.
         recovery = process_bits(raw_bits, max_alignment=4, max_interleaver=12)
         recovery_bits = np.asarray(recovery.get("bits", raw_bits), dtype=np.uint8)
-        interleaver_info = recovery.get("interleaving", {}) or {"pattern": "None / Unvalidated", "confidence": 0.0}
+        inter_raw = recovery.get("interleaving", {}) or {}
+        interleaver_info = {
+            "pattern": inter_raw.get("type", inter_raw.get("pattern", "None / Unvalidated")),
+            "confidence": float(inter_raw.get("confidence", inter_raw.get("score", 0.0))),
+            "parameters": inter_raw.get("parameters", {}),
+            "reason": "Selected by bounded downstream FEC/frame validation." if inter_raw.get("type") else "No validated interleaver hypothesis."
+        }
         fec_info = recovery.get("fec", {}) or {"scheme": "Unknown / Insufficient Evidence", "confidence": 0.0}
         corr_info = recovery.get("correlation", find_preamble(recovery_bits))
         deinterleaved_bits = recovery_bits
@@ -348,7 +356,7 @@ class SpectraAnalyzer:
             {
                 "parameter": "FEC Scheme",
                 "result": fec_info.get("scheme", "None"),
-                "source": "Convolutional-code hypothesis test",
+                "source": "Bounded multi-family FEC hypothesis testing",
                 "confidence": f"{float(fec_info.get('confidence', 0.0)) * 100:.1f}%",
                 "ground_truth": gt_dict.get("fec_scheme", "None")
             },
@@ -374,7 +382,7 @@ class SpectraAnalyzer:
             },
             {
                 "check": "SNR Floor Consistency",
-                "detail": f"Estimated SNR of {snr_info['snr_db']} dB provides sufficient margin for confident classification."
+                "detail": f"Estimated SNR of {snr_info['snr_db']} dB; confidence should be interpreted alongside the classifier and downstream validation evidence."
             },
             {
                 "check": "Carrier & Symbol Lock",
@@ -390,7 +398,7 @@ class SpectraAnalyzer:
         analysis_evidence = [
             {
                 "feature": "Spectral Bandwidth (99%)",
-                "value": f"{bw_val/1e3:.1f} kHz",
+                "value": (f"{bw_val/1e3:.1f} kHz" if sample_rate > 0 else f"{bw_val:.5f} cycles/sample"),
                 "interpretation": (
                     f"Estimated symbol rate {estimated_symbol_rate/1e3:.1f} kSps."
                     if estimated_symbol_rate > 0 else
@@ -506,7 +514,7 @@ class SpectraAnalyzer:
             analysis_evidence=analysis_evidence,
             conflicting_evidence=conflicting_evidence,
             is_demo_signal=bool(ground_truth is not None),
-            processing_time_ms=0.0,
+            processing_time_ms=round((time.perf_counter() - t_start) * 1000.0, 2),
             ground_truth_comparison=ground_truth,
             recovery_trace={
                 "alignment": recovery.get("alignment"),
@@ -515,7 +523,10 @@ class SpectraAnalyzer:
                 "hypotheses": recovery.get("hypotheses", [])[:10],
             },
             final_recovery={
-                "status": "candidate recovered" if len(recovery_bits) else "not recovered",
+                "status": (
+                    "validated recovery candidate" if recovery.get("fec", {}).get("decoder_valid") or float((corr_info or {}).get("peak_correlation", 0.0)) >= 0.75
+                    else "bits recovered; payload unvalidated"
+                ) if len(recovery_bits) else "not recovered",
                 "bit_count": int(len(recovery_bits)),
                 "preamble": corr_info,
             }
