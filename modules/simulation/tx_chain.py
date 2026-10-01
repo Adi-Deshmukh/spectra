@@ -116,8 +116,11 @@ def _map_symbols(bits:np.ndarray,mod:str)->tuple[np.ndarray,int]:
     if name in ("16QAM","64QAM"):
         m=16 if name=="16QAM" else 64;k=4 if m==16 else 6;n=(len(b)//k)*k;v=b[:n].reshape(-1,k)
         levels=np.array([-3,-1,1,3]) if m==16 else np.array([-7,-5,-3,-1,1,3,5,7])
-        half=k//2;i=levels[(v[:,:half]*(2**np.arange(half-1,-1,-1))).sum(1)]
-        q=levels[(v[:,half:]*(2**np.arange(half-1,-1,-1))).sum(1)]
+        half=k//2
+        ii=(v[:,:half]*(2**np.arange(half-1,-1,-1))).sum(1)
+        qq=(v[:,half:]*(2**np.arange(half-1,-1,-1))).sum(1)
+        i=levels[(ii ^ (ii>>1)).astype(int)]
+        q=levels[(qq ^ (qq>>1)).astype(int)]
         scale=np.sqrt(10 if m==16 else 42)
         return ((i+1j*q)/scale).astype(np.complex64),k
     raise ValueError(f"Unsupported digital modulation: {mod}")
