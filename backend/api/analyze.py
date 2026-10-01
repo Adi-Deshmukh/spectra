@@ -14,6 +14,7 @@ from modules.intelligence import SpectraAnalyzer
 from backend.api.export import generate_pdf_report
 from backend.database.database import save_analysis_record
 from modules.ml.generation import generate_synthetic_rf_signal, save_synthetic_dataset
+from modules.recovery.audio import recover_audio, pcm16_wav
 
 router = APIRouter(prefix="/api/analyze", tags=["Analyze"])
 MAX_UPLOAD_BYTES = int(os.getenv("SPECTRA_MAX_UPLOAD_MB", "128")) * 1024 * 1024
@@ -168,3 +169,34 @@ async def export_pdf(report_data: dict):
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"PDF generation failed: {str(e)}")
+
+
+@router.post("/recover-audio")
+async def recover_audio_endpoint(
+    file: UploadFile = File(...),
+    modulation: str = Form(...),
+    sample_rate: float = Form(...),
+    datatype: str = Form("auto"),
+):
+    """Recover playable mono PCM from an explicitly identified AM/FM recording."""
+    try:
+        payload = await file.read()
+        if len(payload) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail=f"Signal file exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit.")
+        filename = file.filename or "signal.iq"
+        ext = filename.lower().rsplit(".", 1)[-1] if "." in filename else ""
+        if ext == "wav":
+            from modules.dsp.io import parse_wav_file
+            signal, meta = parse_wav_file(payload, sample_rate)
+            fs = float(meta["sample_rate"])
+        else:
+            from modules.dsp.io import parse_iq_file
+            signal, meta = parse_iq_file(payload, datatype, sample_rate)
+            fs = float(meta["sample_rate"])
+        audio = await run_in_threadpool(recover_audio, signal, fs, modulation)
+        wav = pcm16_wav(audio, 48000)
+        return Response(content=wav, media_type="audio/wav", headers={"Content-Disposition": "attachment; filename=recovered_audio.wav"})
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=422, detail=f"Audio recovery failed: {e}")
