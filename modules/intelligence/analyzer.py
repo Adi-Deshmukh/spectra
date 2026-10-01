@@ -12,6 +12,8 @@ from typing import Dict, Any, Optional
 
 from modules.dsp.io import parse_iq_file, parse_wav_file, parse_sigmf_meta, reconstruct_iq_from_sigmf
 from modules.dsp.preprocessing import remove_dc_offset, normalize_signal
+from modules.dsp.detection.segmentation import detect_signal_regions
+from modules.dsp.synchronization.rrc import matched_filter_rrc
 from modules.dsp.spectrum import analyze_freq_domain, compute_spectrogram, compute_constellation, estimate_snr
 from modules.ml.features import extract_signal_features
 from modules.ml.models.classifier import ModulationClassifierEngine
@@ -22,6 +24,7 @@ from modules.recovery.fec import evaluate_fec_hypothesis
 from modules.recovery.correlation import find_preamble
 from modules.intelligence.evidence import aggregate_evidence
 from modules.intelligence.candidates import create_candidate_hypotheses
+from modules.intelligence.hypotheses import prune_candidates
 from contracts import SignalMetadata, Hypothesis, AnalysisResult
 
 
@@ -48,12 +51,16 @@ class SpectraAnalyzer:
         else:
             signal, parse_meta = parse_iq_file(file_bytes, datatype or "auto", sample_rate_override)
 
-        sample_rate = float(parse_meta["sample_rate"])
+        sample_rate = float(parse_meta.get("sample_rate") or 0.0)
         sample_count = len(signal)
+        analysis_fs = sample_rate if sample_rate > 0 else 1.0
 
-        # 2. Preprocessing
+        # 2. Preprocessing + signal detection
         clean_signal = remove_dc_offset(signal)
         norm_signal = normalize_signal(clean_signal)
+        signal_regions = detect_signal_regions(norm_signal)
+        primary_region = signal_regions[0] if signal_regions else None
+        analysis_signal = norm_signal[primary_region.start:primary_region.end] if primary_region and primary_region.length >= 128 else norm_signal
 
         # Preprocessing audit
         preprocessing_audit = {
@@ -61,6 +68,8 @@ class SpectraAnalyzer:
             "original_samples": sample_count,
             "preprocessed_samples": len(norm_signal),
             "effective_sample_rate": sample_rate,
+            "signal_regions": [{"start": r.start, "end": r.end, "peak_snr_db": r.peak_snr_db, "confidence": r.confidence} for r in signal_regions],
+            "primary_region": {"start": primary_region.start, "end": primary_region.end} if primary_region else None,
             "peak_magnitude": float(np.max(np.abs(norm_signal))) if len(norm_signal) > 0 else 0.0,
             "rms_magnitude": float(np.sqrt(np.mean(np.abs(norm_signal)**2))) if len(norm_signal) > 0 else 0.0,
             "signal_power_db": float(10 * np.log10(np.mean(np.abs(norm_signal)**2) + 1e-12)) if len(norm_signal) > 0 else 0.0
@@ -101,16 +110,16 @@ class SpectraAnalyzer:
         }
 
         # 4. Spectral & Feature Analysis
-        freq_info = analyze_freq_domain(norm_signal, sample_rate)
-        spectrogram_info = compute_spectrogram(norm_signal, sample_rate)
-        snr_info = estimate_snr(norm_signal)
-        feat_vec, feat_report = extract_signal_features(norm_signal, sample_rate)
+        freq_info = analyze_freq_domain(analysis_signal, analysis_fs)
+        spectrogram_info = compute_spectrogram(analysis_signal, analysis_fs)
+        snr_info = estimate_snr(analysis_signal)
+        feat_vec, feat_report = extract_signal_features(analysis_signal, analysis_fs)
 
         # 5. Multi-Modal ML Classification
         ml_res = self.classifier_engine.classify_signal(
-            iq_signal=norm_signal if parse_meta.get("format") != "WAV" else None,
-            wav_signal=norm_signal if parse_meta.get("format") == "WAV" else None,
-            sample_rate=sample_rate,
+            iq_signal=analysis_signal if parse_meta.get("format") != "WAV" else None,
+            wav_signal=analysis_signal if parse_meta.get("format") == "WAV" else None,
+            sample_rate=analysis_fs,
             conservative_confidence=False
         )
 
@@ -155,22 +164,25 @@ class SpectraAnalyzer:
 
         # 6. Coarse frequency / phase / symbol-rate estimation.
         # This is not a Costas loop or a full timing-recovery PLL.
-        freq_est = estimate_frequency_offset(norm_signal, sample_rate, modulation_hint=top_mod)
+        freq_est = estimate_frequency_offset(analysis_signal, sample_rate if sample_rate > 0 else 1.0, modulation_hint=top_mod)
         frequency_offset_hz = float(freq_est.get("offset_hz", 0.0))
         frequency_confidence = float(freq_est.get("confidence", 0.0))
         # Keep the estimate as a diagnostic candidate. A dominant spectral peak
         # can be part of the modulation itself, so it is not automatically removed.
         synced_signal = norm_signal
 
-        symbol_rate_est = estimate_symbol_rate(synced_signal, sample_rate, modulation_hint=top_mod)
+        symbol_rate_est = estimate_symbol_rate(synced_signal, sample_rate if sample_rate > 0 else None, modulation_hint=top_mod)
         estimated_symbol_rate = float(symbol_rate_est.get("symbol_rate_hz", 0.0))
         sps_est = int(symbol_rate_est.get("samples_per_symbol", 0))
         timing_confidence = float(symbol_rate_est.get("confidence", 0.0))
-        symbols = (
-            sample_symbols(synced_signal, samples_per_symbol=sps_est)
-            if sps_est >= 2 and timing_confidence >= 0.35
-            else np.array([], dtype=np.complex64)
-        )
+        symbols = np.array([], dtype=np.complex64)
+        timing_error = 0.0
+        if sps_est >= 2 and timing_confidence >= 0.35:
+            filtered = matched_filter_rrc(synced_signal, float(sps_est), rolloff=0.35)
+            symbols, timing_error = recover_timing_gardner(filtered, float(sps_est), max_symbols=200000)
+            if len(symbols) == 0:
+                symbols = sample_symbols(filtered, samples_per_symbol=sps_est)
+
 
         phase_est = estimate_phase_offset(symbols, modulation_hint=top_mod)
         phase_offset_degrees = float(phase_est.get("offset_degrees", 0.0))
@@ -449,6 +461,7 @@ class SpectraAnalyzer:
                 "phase_offset_degrees": round(phase_offset_degrees, 3),
                 "phase_confidence": round(phase_confidence, 3),
                 "timing_confidence": round(timing_confidence, 3),
+                "timing_error_metric": round(float(timing_error), 6),
             },
             fec_candidate=fec_info,
             interleaving_candidate=interleaver_info,
