@@ -27,6 +27,7 @@ from modules.recovery.correlation import find_preamble
 from modules.intelligence.evidence import aggregate_evidence
 from modules.intelligence.candidates import create_candidate_hypotheses
 from modules.intelligence.hypotheses import prune_candidates
+from modules.intelligence.candidate_receiver import run_modulation_candidates
 from contracts import SignalMetadata, Hypothesis, AnalysisResult
 
 
@@ -187,25 +188,28 @@ class SpectraAnalyzer:
                 symbols = sample_symbols(filtered, samples_per_symbol=sps_est)
 
 
+        # 7–10. Adaptive modulation testing and bounded recovery.
+        candidate_bundle = run_modulation_candidates(
+            symbols,
+            ml_res.get("candidates", []),
+            sample_rate=sample_rate,
+            symbol_rate=estimated_symbol_rate,
+        )
+        best_mod_candidate = candidate_bundle.get("best", {})
+        if best_mod_candidate.get("modulation") in candidate_bundle.get("tested_candidates", []):
+            pass
+        if best_mod_candidate.get("status") == "tested" and best_mod_candidate.get("score", 0.0) > 0.45:
+            top_mod = str(best_mod_candidate.get("modulation", top_mod))
+            mod_conf = round(float(best_mod_candidate.get("score", 0.0)) * 100.0, 1)
         phase_est = estimate_phase_offset(symbols, modulation_hint=top_mod)
         phase_offset_degrees = float(phase_est.get("offset_degrees", 0.0))
         phase_confidence = float(phase_est.get("confidence", 0.0))
-        if len(symbols) and phase_confidence >= 0.35:
-            symbols = recover_carrier(
-                symbols,
-                frequency_offset_hz=0.0,
-                phase_offset_degrees=phase_offset_degrees,
-                sampling_frequency_hz=max(estimated_symbol_rate, 1.0),
-            )
 
-        # 7. Never force UNKNOWN/unsupported signals into another demodulator.
-        try:
-            raw_bits = demodulate_signal(symbols, top_mod)
-        except ValueError:
-            raw_bits = np.array([], dtype=np.uint8)
-
-        # 8–10. Recovery: alignment -> bounded interleaver hypotheses -> FEC validation -> frame correlation.
-        recovery = process_bits(raw_bits, max_alignment=4, max_interleaver=12)
+        raw_bits = np.asarray(best_mod_candidate.get("raw_bits", np.array([], dtype=np.uint8)), dtype=np.uint8)
+        recovery = best_mod_candidate.get("recovery")
+        if recovery is None and len(raw_bits) >= 16:
+            recovery = process_bits(raw_bits, max_alignment=4, max_interleaver=12)
+        recovery = recovery or {"alignment": None, "interleaving": {}, "fec": {"scheme": "Unknown / Insufficient Evidence", "confidence": 0.0}, "correlation": find_preamble(raw_bits), "bits": raw_bits, "hypotheses": []}
         recovery_bits = np.asarray(recovery.get("bits", raw_bits), dtype=np.uint8)
         inter_raw = recovery.get("interleaving", {}) or {}
         interleaver_info = {
@@ -521,6 +525,8 @@ class SpectraAnalyzer:
                 "interleaving": recovery.get("interleaving"),
                 "fec": recovery.get("fec"),
                 "hypotheses": recovery.get("hypotheses", [])[:10],
+                "modulation_candidates_tested": candidate_bundle.get("tested_candidates", []),
+                "modulation_beam_size": candidate_bundle.get("beam_size", 0),
             },
             final_recovery={
                 "status": (
