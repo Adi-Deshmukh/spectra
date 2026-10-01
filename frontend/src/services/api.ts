@@ -266,3 +266,13 @@ export async function exportReportPDF(reportData: SignalAnalysisReport): Promise
   if (!res.ok) throw new Error('Failed to generate PDF report.');
   return res.blob();
 }
+
+
+export async function recoverAudio(file: File, modulation: string, sampleRate: number, datatype = 'auto'): Promise<Blob> {
+  if (!sampleRate || sampleRate <= 0) throw new Error('A known sampling rate is required for audio recovery.');
+  const form = new FormData();
+  form.append('file', file); form.append('modulation', modulation); form.append('sample_rate', String(sampleRate)); form.append('datatype', datatype);
+  const res = await fetch(API_BASE + '/analyze/recover-audio', { method: 'POST', body: form });
+  if (!res.ok) { const err = await res.json().catch(() => ({ detail: 'Audio recovery failed' })); throw new Error(err.detail || 'Audio recovery failed'); }
+  return res.blob();
+}
