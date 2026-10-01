@@ -132,6 +132,8 @@ export interface SignalAnalysisReport {
     peak_magnitude: number;
     rms_magnitude: number;
     signal_power_db: number;
+    signal_regions?: Array<{ start: number; end: number; peak_snr_db: number; confidence: number }>;
+    primary_region?: { start: number; end: number } | null;
   };
   time_domain: {
     stats: TimeDomainStats;
@@ -167,6 +169,9 @@ export interface SignalAnalysisReport {
   ground_truth_validation?: Record<string, any>;
   is_demo_signal: boolean;
   processing_time_ms: number;
+  demodulated_bits_sample?: number[];
+  recovery_trace?: Record<string, any>;
+  final_recovery?: Record<string, any>;
 }
 
 export interface HistoryRecord {

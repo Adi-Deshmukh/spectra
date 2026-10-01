@@ -39,9 +39,12 @@ class ModulationClassifierEngine:
                 self.is_trained = True
                 return
             except Exception:
-                pass
+                # A stale/incompatible serialized model must not trigger an
+                # expensive training job during an API request.
+                self.iq_model = self.wav_model = self.fused_model = None
 
-        self.train_baseline_models()
+        if os.getenv("SPECTRA_AUTO_TRAIN", "0") == "1":
+            self.train_baseline_models()
 
     def train_baseline_models(self, n_samples_per_class: int = 40):
         from modules.ml.training.train import train_models
@@ -56,7 +59,7 @@ class ModulationClassifierEngine:
         conservative_confidence: bool = False,
     ) -> Dict[str, Any]:
         if not self.is_trained:
-            self._load_or_train_baseline()
+            return self._rule_based_classification(iq_signal, wav_signal, sample_rate)
 
         iq_feat = None
         wav_feat = None
@@ -101,6 +104,44 @@ class ModulationClassifierEngine:
                 "fused": fused_preds["top_prediction"] + f" ({fused_preds['confidence_pct']}%)" if fused_preds else "N/A"
             }
         }
+
+
+    def _rule_based_classification(self, iq_signal: Optional[np.ndarray], wav_signal: Optional[np.ndarray], sample_rate: float) -> Dict[str, Any]:
+        """Deterministic fallback used when ML artifacts are unavailable."""
+        signal = iq_signal if iq_signal is not None else wav_signal
+        if signal is None or len(signal) == 0:
+            return {"mode": "DSP only", "prediction": "UNKNOWN", "confidence": 0.0, "candidates": []}
+        x = np.asarray(signal, dtype=np.complex64)
+        mag = np.abs(x)
+        mag_cv = float(np.std(mag) / (np.mean(mag) + 1e-12))
+        phase = np.unwrap(np.angle(x + 1e-12))
+        inst = np.diff(phase) * float(sample_rate) / (2.0 * np.pi) if len(x) > 1 and sample_rate > 0 else np.array([])
+        freq_std = float(np.std(inst)) if inst.size else 0.0
+        candidates = {name: 0.0 for name in self.classes}
+        if mag_cv < 0.08 and freq_std > max(50.0, float(sample_rate) * 0.0005):
+            candidates["2FSK"] = 0.75
+            candidates["4FSK"] = 0.15
+        elif mag_cv < 0.12:
+            candidates["QPSK"] = 0.40
+            candidates["BPSK"] = 0.30
+            candidates["8PSK"] = 0.20
+            candidates["2FSK"] = 0.10
+        elif mag_cv > 0.35:
+            candidates["16QAM"] = 0.40
+            candidates["64QAM"] = 0.30
+            candidates["AM"] = 0.20
+            candidates["FM"] = 0.10
+        else:
+            candidates["QPSK"] = 0.25
+            candidates["16QAM"] = 0.20
+            candidates["2FSK"] = 0.20
+            candidates["BPSK"] = 0.15
+            candidates["8PSK"] = 0.10
+            candidates["4FSK"] = 0.10
+        ranked = sorted(candidates.items(), key=lambda kv: kv[1], reverse=True)
+        total = sum(v for _, v in ranked) or 1.0
+        top = [{"modulation": k, "confidence_pct": round(100*v/total, 1)} for k,v in ranked[:3]]
+        return {"mode": "DSP fallback (ML unavailable)", "prediction": top[0]["modulation"], "confidence": top[0]["confidence_pct"], "candidates": top, "mode_comparisons": {"iq_only": "DSP fallback", "wav_only": "DSP fallback", "fused": "DSP fallback"}}
 
     def _predict_single_model(self, model: HistGradientBoostingClassifier, feat: np.ndarray, conservative: bool) -> Dict[str, Any]:
         probs = model.predict_proba([feat])[0]

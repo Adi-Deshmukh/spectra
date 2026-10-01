@@ -1,0 +1,25 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      SPECTRA_CORS_ORIGINS: "http://localhost:5173"
+      SPECTRA_GENERATE_DEMOS: "0"
+    ports:
+      - "8000:8000"
+    volumes:
+      - spectra-data:/app/data
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_API_BASE_URL: "http://localhost:8000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "5173:80"
+volumes:
+  spectra-data:

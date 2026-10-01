@@ -8,7 +8,7 @@ version = "1.0.0"
 description = "Automated .IQ and .WAV Signal Intelligence Platform (SIH26147)"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = "MIT"
 authors = [
     { name = "SPECTRA Hackathon Team" }
 ]
@@ -23,6 +23,7 @@ dependencies = [
     "pydantic>=2.0.0",
     "python-multipart>=0.0.6",
     "reportlab>=4.0.0",
+    "reedsolo>=1.7.0",
 ]
 
 [project.optional-dependencies]
@@ -40,3 +41,8 @@ pythonpath = ["."]
 extraPaths = ["."]
 
 
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["backend*", "contracts*", "modules*"]
+exclude = ["frontend*", "data*", "tests*", "docs*"]

@@ -44,3 +44,5 @@ class AnalysisResult(BaseModel):
     is_demo_signal: bool = False
     processing_time_ms: float = 0.0
     ground_truth_comparison: Optional[Dict[str, Any]] = None
+    recovery_trace: Dict[str, Any] = Field(default_factory=dict)
+    final_recovery: Dict[str, Any] = Field(default_factory=dict)

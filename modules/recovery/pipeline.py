@@ -1,36 +1,50 @@
-"""
-SPECTRA Bit Recovery, Deinterleaving & FEC Pipeline
-"""
-
+"""Adaptive bit recovery pipeline with bounded hypothesis expansion and validation."""
+from __future__ import annotations
 from typing import Dict, Any
 import numpy as np
 
-from modules.recovery.interleaving.block import deinterleave_matrix
-from modules.recovery.fec.convolutional import evaluate_fec_hypothesis
+from modules.recovery.bit_alignment import generate_alignment_candidates
+from modules.recovery.interleaving.search import generate_interleaver_candidates
+from modules.recovery.fec import evaluate_fec_candidates
 from modules.recovery.correlation.preamble import find_preamble
-from modules.recovery.correlation.periodicity import detect_interleaver_periodicity
+
+
+def _structure_score(bits: np.ndarray) -> float:
+    b=np.asarray(bits,dtype=np.uint8)&1
+    if len(b)<16:return 0.0
+    p=find_preamble(b)
+    pre=float(p.get("peak_correlation",0.0)) if p else 0.0
+    return float(max(0.0,min(1.0,pre)))
+
+
+def process_bits(raw_bits: np.ndarray, *, max_alignment: int=8, max_interleaver: int=24) -> Dict[str,Any]:
+    data=np.asarray(raw_bits,dtype=np.uint8)&1
+    if len(data)<16:
+        return {"alignment":None,"interleaving":[],"fec":{"scheme":"Unknown / Insufficient Evidence"},"correlation":find_preamble(data),"bits":data}
+    aligned=generate_alignment_candidates(data,max_offset=max_alignment-1)
+    aligned=sorted(aligned,key=lambda x:x["score"],reverse=True)[:max(1,int(max_alignment))]
+    best=None; records=[]
+    for a in aligned:
+        inter=generate_interleaver_candidates(a["bits"],max_candidates=max_interleaver)
+        for cand in inter:
+            fec_bundle=evaluate_fec_candidates(cand["bits"], top_k=4)
+            fec=fec_bundle.get("best", {"scheme":"Unknown","confidence":0.0})
+            score=0.30*float(a["score"])+0.50*float(fec.get("confidence", fec.get("score", 0.0)))+0.20*_structure_score(cand["bits"])
+            records.append({"alignment":{"offset":a["offset"],"inverted":a["inverted"]},"interleaver":{k:v for k,v in cand.items() if k not in ("bits",)},"fec":fec,"fec_candidates":fec_bundle.get("candidates",[]),"score":score})
+            if best is None or score>best["score"]:
+                best={"bits":np.asarray(cand["bits"],dtype=np.uint8),"record":records[-1],"score":score}
+    corr=find_preamble(best["bits"]) if best else find_preamble(data)
+    return {
+        "alignment": best["record"]["alignment"] if best else None,
+        "interleaving": best["record"]["interleaver"] if best else [],
+        "fec": best["record"]["fec"] if best else {"scheme":"Unknown"},
+        "correlation": corr,
+        "bits": best["bits"] if best else data,
+        "hypotheses": sorted(records,key=lambda x:x["score"],reverse=True)[:10],
+    }
 
 
 class RecoveryPipeline:
-    """Orchestrates bit alignment, deinterleaving, FEC decoding, and correlation."""
-
+    """Compatibility wrapper around the adaptive recovery engine."""
     def process_bits(self, raw_bits: np.ndarray) -> Dict[str, Any]:
-        # 1. Interleaving Detection & Deinterleaving
-        interleaver_info = detect_interleaver_periodicity(raw_bits)
-        if interleaver_info.get("rows", 1) > 1 and interleaver_info.get("cols", 1) > 1:
-            deinterleaved_bits = deinterleave_matrix(raw_bits, interleaver_info["rows"], interleaver_info["cols"])
-        else:
-            deinterleaved_bits = raw_bits
-
-        # 2. FEC Evaluation
-        fec_info = evaluate_fec_hypothesis(deinterleaved_bits)
-
-        # 3. Correlation & Preamble Search
-        corr_info = find_preamble(deinterleaved_bits)
-
-        return {
-            "interleaving": interleaver_info,
-            "fec": fec_info,
-            "correlation": corr_info,
-            "bits": deinterleaved_bits
-        }
+        return process_bits(raw_bits)

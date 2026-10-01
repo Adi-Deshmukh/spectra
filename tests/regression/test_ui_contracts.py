@@ -39,7 +39,10 @@ def test_model_metrics_endpoint():
     assert "overall_f1" in data
     assert "classes" in data
     assert "confusion_matrix" in data
-    assert len(data["classes"]) == len(data["confusion_matrix"])
+    if data.get("status") == "evaluated":
+        assert len(data["classes"]) == len(data["confusion_matrix"])
+    else:
+        assert data["confusion_matrix"] == []
 
 
 def test_demo_signals_endpoints():

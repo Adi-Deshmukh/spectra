@@ -1,58 +1,59 @@
-"""
-SPECTRA ML Baseline Model Training
-"""
-
-import os
+"""Leakage-safe modulation model training and evaluation."""
+from __future__ import annotations
+import argparse, json, os
+from typing import Tuple
 import joblib
 import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier
-from typing import List, Tuple
+from sklearn.model_selection import train_test_split
 from modules.ml.generation.modulation import generate_synthetic_rf_signal, MODULATION_CLASSES
 from modules.ml.features.extractor import extract_signal_features
+from modules.ml.training.evaluate import evaluate_classifier
 
-
-def train_models(model_dir: str = "data/models", n_samples_per_class: int = 40) -> Tuple[HistGradientBoostingClassifier, HistGradientBoostingClassifier, HistGradientBoostingClassifier]:
-    os.makedirs(model_dir, exist_ok=True)
-    iq_model_path = os.path.join(model_dir, "iq_classifier.joblib")
-    wav_model_path = os.path.join(model_dir, "wav_classifier.joblib")
-    fused_model_path = os.path.join(model_dir, "fused_classifier.joblib")
-
-    x_iq, x_wav, x_fused, y_labels = [], [], [], []
-
+def build_dataset(n_samples_per_class:int=40, seed:int=42):
+    rng=np.random.default_rng(seed)
+    x_iq=[];x_wav=[];x_fused=[];labels=[]
+    snrs=(5.0,8.0,12.0,16.0,22.0)
     for mod in MODULATION_CLASSES:
-        for snr in [8.0, 12.0, 16.0, 22.0]:
-            for _ in range(max(1, n_samples_per_class // 4)):
-                iq_sig, _ = generate_synthetic_rf_signal(modulation=mod, snr_db=snr)
-                iq_feat, _ = extract_signal_features(iq_sig, 1000000.0)
+        for i in range(max(1,int(n_samples_per_class))):
+            snr=float(snrs[i%len(snrs)])
+            np.random.seed(seed+i+len(labels))
+            sig,_=generate_synthetic_rf_signal(modulation=mod,snr_db=snr)
+            iq_feat,_=extract_signal_features(sig,1_000_000.0)
+            # Keep WAV-path augmentation separate so the model does not merely
+            # memorize the exact IQ waveform used for the other view.
+            noise=(rng.normal(0,0.03,len(sig))+1j*rng.normal(0,0.03,len(sig))).astype(np.complex64)
+            wav_feat,_=extract_signal_features((sig+noise).astype(np.complex64),1_000_000.0)
+            x_iq.append(iq_feat);x_wav.append(wav_feat);x_fused.append(np.concatenate([iq_feat,wav_feat]));labels.append(mod)
+    return np.asarray(x_iq),np.asarray(x_wav),np.asarray(x_fused),np.asarray(labels)
 
-                wav_noise = (np.random.normal(0, 0.05, len(iq_sig)) + 
-                             1j * np.random.normal(0, 0.05, len(iq_sig))).astype(np.complex64)
-                wav_sig = iq_sig + wav_noise
-                wav_feat, _ = extract_signal_features(wav_sig, 1000000.0)
+def train_models(model_dir:str="data/models",n_samples_per_class:int=40,seed:int=42,write_metrics:bool=True)->Tuple[HistGradientBoostingClassifier,HistGradientBoostingClassifier,HistGradientBoostingClassifier]:
+    os.makedirs(model_dir,exist_ok=True)
+    x_iq,x_wav,x_fused,y=build_dataset(n_samples_per_class,seed)
+    xtr_iq,xte_iq,ytr,yte=train_test_split(x_iq,y,test_size=0.2,stratify=y,random_state=seed)
+    xtr_wav,xte_wav,_,_=train_test_split(x_wav,y,test_size=0.2,stratify=y,random_state=seed)
+    xtr_fused,xte_fused,_,_=train_test_split(x_fused,y,test_size=0.2,stratify=y,random_state=seed)
+    models=[]
+    for train_x,test_x in ((xtr_iq,xte_iq),(xtr_wav,xte_wav),(xtr_fused,xte_fused)):
+        m=HistGradientBoostingClassifier(max_iter=180,random_state=seed)
+        m.fit(train_x,ytr);models.append(m)
+    iq,wav,fused=models
+    metrics=evaluate_classifier(fused,xte_fused,yte)
+    if write_metrics:
+        with open(os.path.join(model_dir,"metrics.json"),"w",encoding="utf-8") as fh:
+            json.dump({"status":"evaluated","model":"fused_classifier","seed":seed,"samples":metrics.samples,"accuracy":metrics.accuracy,"precision":metrics.precision,"recall":metrics.recall,"f1":metrics.f1,"classes":metrics.classes,"confusion_matrix":metrics.confusion_matrix},fh,indent=2)
+    joblib.dump(iq,os.path.join(model_dir,"iq_classifier.joblib"))
+    joblib.dump(wav,os.path.join(model_dir,"wav_classifier.joblib"))
+    joblib.dump(fused,os.path.join(model_dir,"fused_classifier.joblib"))
+    return iq,wav,fused
 
-                fused_feat = np.concatenate([iq_feat, wav_feat])
-
-                x_iq.append(iq_feat)
-                x_wav.append(wav_feat)
-                x_fused.append(fused_feat)
-                y_labels.append(mod)
-
-    x_iq = np.array(x_iq)
-    x_wav = np.array(x_wav)
-    x_fused = np.array(x_fused)
-    y_labels = np.array(y_labels)
-
-    iq_model = HistGradientBoostingClassifier(max_iter=100, random_state=42)
-    iq_model.fit(x_iq, y_labels)
-
-    wav_model = HistGradientBoostingClassifier(max_iter=100, random_state=42)
-    wav_model.fit(x_wav, y_labels)
-
-    fused_model = HistGradientBoostingClassifier(max_iter=100, random_state=42)
-    fused_model.fit(x_fused, y_labels)
-
-    joblib.dump(iq_model, iq_model_path)
-    joblib.dump(wav_model, wav_model_path)
-    joblib.dump(fused_model, fused_model_path)
-
-    return iq_model, wav_model, fused_model
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description="Train/evaluate SPECTRA modulation classifiers")
+    parser.add_argument("--model-dir",default="data/models")
+    parser.add_argument("--samples-per-class",type=int,default=40)
+    parser.add_argument("--seed",type=int,default=42)
+    parser.add_argument("--evaluate",action="store_true",help="train with a held-out split and write metrics.json")
+    args=parser.parse_args()
+    models=train_models(args.model_dir,args.samples_per_class,args.seed,write_metrics=True)
+    metrics_path=os.path.join(args.model_dir,"metrics.json")
+    print(json.dumps({"status":"ok","metrics_path":metrics_path,"classes":list(models[2].classes_)}))
