@@ -204,15 +204,14 @@ class SpectraAnalyzer:
         phase_offset_degrees = float(phase_est.get("offset_degrees", 0.0))
         phase_confidence = float(phase_est.get("confidence", 0.0))
 
+        if best_mod_candidate.get("symbols") is not None:
+            symbols = np.asarray(best_mod_candidate.get("symbols"), dtype=np.complex64)
         raw_bits = np.asarray(best_mod_candidate.get("raw_bits", np.array([], dtype=np.uint8)), dtype=np.uint8)
         recovery = best_mod_candidate.get("recovery")
         if recovery is None and len(raw_bits) >= 16:
             recovery = process_bits(raw_bits, max_alignment=4, max_interleaver=12)
         recovery = recovery or {"alignment": None, "interleaving": {}, "fec": {"scheme": "Unknown / Insufficient Evidence", "confidence": 0.0}, "correlation": find_preamble(raw_bits), "bits": raw_bits, "hypotheses": []}
         recovery_bits = np.asarray(recovery.get("bits", raw_bits), dtype=np.uint8)
-        decoded_bits = np.asarray(recovery.get("decoded_bits", []), dtype=np.uint8)
-        payload_bits = decoded_bits if len(decoded_bits) > 0 and bool(fec_info.get("decoder_valid")) else recovery_bits
-        payload_info = inspect_payload(payload_bits)
         inter_raw = recovery.get("interleaving", {}) or {}
         interleaver_info = {
             "pattern": inter_raw.get("type", inter_raw.get("pattern", "None / Unvalidated")),
@@ -222,6 +221,9 @@ class SpectraAnalyzer:
         }
         fec_info = recovery.get("fec", {}) or {"scheme": "Unknown / Insufficient Evidence", "confidence": 0.0}
         corr_info = recovery.get("correlation", find_preamble(recovery_bits))
+        decoded_bits = np.asarray(recovery.get("decoded_bits", []), dtype=np.uint8)
+        payload_bits = decoded_bits if len(decoded_bits) > 0 and bool(fec_info.get("decoder_valid")) else recovery_bits
+        payload_info = inspect_payload(payload_bits)
         deinterleaved_bits = recovery_bits
 
         # 11. Constellation Data Construction
