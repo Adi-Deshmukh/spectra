@@ -105,10 +105,10 @@ def _apply_fec(bits:np.ndarray,fec:str,rng:np.random.Generator)->tuple[np.ndarra
 def _map_symbols(bits:np.ndarray,mod:str)->tuple[np.ndarray,int]:
     name=mod.upper(); b=np.asarray(bits,dtype=np.uint8)&1
     if name=="BPSK":
-        return (2*b[:len(b)]-1).astype(np.complex64),1
+        return (2*b[:len(b)].astype(np.int8)-1).astype(np.complex64),1
     if name=="QPSK":
         n=(len(b)//2)*2;b=b[:n].reshape(-1,2)
-        i=2*b[:,0]-1;q=2*b[:,1]-1
+        i=2*b[:,0].astype(np.int8)-1;q=2*b[:,1].astype(np.int8)-1
         return ((i+1j*q)/np.sqrt(2)).astype(np.complex64),2
     if name=="8PSK":
         n=(len(b)//3)*3;v=b[:n].reshape(-1,3);idx=v[:,0]*4+v[:,1]*2+v[:,2]
