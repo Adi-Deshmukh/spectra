@@ -359,8 +359,8 @@ export const AnalyzePage: React.FC<Props> = ({ currentReport, setCurrentReport, 
               <div className="flex flex-wrap items-center gap-3 text-xs text-white/80">
                 <span>Format: <b>{currentReport.metadata.format}</b></span>
                 <span>Samples: <b>{currentReport.metadata.sample_count.toLocaleString()}</b></span>
-                <span>Duration: <b>{currentReport.metadata.duration_seconds.toFixed(4)} s</b></span>
-                <span>Sample Rate: <b>{(currentReport.metadata.sample_rate / 1e6).toFixed(3)} MS/s</b></span>
+                <span>Duration: <b>{currentReport.metadata.duration_seconds > 0 ? `${currentReport.metadata.duration_seconds.toFixed(4)} s` : 'Unknown'}</b></span>
+                <span>Sample Rate: <b>{currentReport.metadata.sample_rate > 0 ? `${(currentReport.metadata.sample_rate / 1e6).toFixed(3)} MS/s` : 'Unknown'}</b></span>
                 <span>Data Type: <b>{currentReport.metadata.datatype}</b></span>
                 {currentReport.metadata.center_frequency !== null && <span>Center: <b>{(currentReport.metadata.center_frequency / 1e6).toFixed(6)} MHz</b></span>}
                 <span>Metadata: <b>{currentReport.metadata.metadata_source}</b></span>
@@ -374,7 +374,7 @@ export const AnalyzePage: React.FC<Props> = ({ currentReport, setCurrentReport, 
                   {audioUrl && <audio controls src={audioUrl} className="h-8 max-w-[220px]" />}
                 </div>
               )}
-              <span className="text-[10px] text-white/60 uppercase font-mono block">Inferred Modulation</span>
+              <span className="text-[10px] text-white/60 uppercase font-mono block">Modulation Hypothesis</span>
               <span className="text-xl font-bold text-white font-mono">
                 {currentReport.modulation_prediction.prediction}
               </span>
