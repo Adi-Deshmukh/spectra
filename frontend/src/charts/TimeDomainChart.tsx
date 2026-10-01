@@ -121,7 +121,7 @@ export const TimeDomainChart: React.FC<Props> = ({ chartData }) => {
             paper_bgcolor: 'transparent',
             plot_bgcolor: '#0B0F19',
             font: { color: '#94A3B8', size: 10 },
-            xaxis: { title: 'Time (seconds)', gridcolor: '#1E293B' },
+            xaxis: { title: chartData?.x_units === 'samples' ? 'Sample index' : 'Time (seconds)', gridcolor: '#1E293B' },
             yaxis: { title: 'Amplitude', gridcolor: '#1E293B' },
             yaxis2: showPhase
               ? {
