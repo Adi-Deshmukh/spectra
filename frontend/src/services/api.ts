@@ -56,6 +56,7 @@ export function normalizeReport(data: any): SignalAnalysisReport {
         magnitude: Array.isArray(data.time_domain?.chart_data?.magnitude) ? data.time_domain.chart_data.magnitude : [],
         phase: Array.isArray(data.time_domain?.chart_data?.phase) ? data.time_domain.chart_data.phase : [],
         finite_point_count: data.time_domain?.chart_data?.finite_point_count ?? 0,
+        x_units: data.time_domain?.chart_data?.x_units ?? 'seconds',
       },
     },
     freq_domain: {
