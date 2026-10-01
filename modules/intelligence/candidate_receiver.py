@@ -1,0 +1,60 @@
+"""Adaptive modulation receiver and candidate validation."""
+from __future__ import annotations
+from typing import Any
+import numpy as np
+
+from modules.dsp.demodulation import demodulate_signal
+from modules.dsp.synchronization.carrier import estimate_phase_offset, recover_carrier
+from modules.recovery.pipeline import process_bits
+from modules.recovery.correlation.preamble import find_preamble
+
+DIGITAL_MODULATIONS={"BPSK","QPSK","8PSK","2FSK","4FSK","16QAM","64QAM"}
+
+
+def _preamble_score(bits: np.ndarray) -> float:
+    if len(bits)<16:return 0.0
+    result=find_preamble(np.asarray(bits,dtype=np.uint8)&1)
+    return float(np.clip(result.get("peak_correlation",0.0),0.0,1.0))
+
+
+def choose_beam(candidates:list[dict[str,Any]], max_k:int=3)->list[dict[str,Any]]:
+    if not candidates:return []
+    ranked=sorted(candidates,key=lambda c:float(c.get("confidence_pct",0.0)),reverse=True)
+    best=float(ranked[0].get("confidence_pct",0.0))
+    second=float(ranked[1].get("confidence_pct",0.0)) if len(ranked)>1 else 0.0
+    if best>=70 and best-second>=25:return ranked[:1]
+    if best-second>=15:return ranked[:min(2,max_k)]
+    return ranked[:max_k]
+
+
+def run_modulation_candidates(symbols: np.ndarray, candidates:list[dict[str,Any]], *, sample_rate: float, symbol_rate: float=0.0)->dict:
+    selected=choose_beam(candidates)
+    results=[]
+    for cand in selected:
+        mod=str(cand.get("modulation","UNKNOWN")).upper()
+        if mod not in DIGITAL_MODULATIONS:
+            results.append({"modulation":mod,"ml_score":float(cand.get("confidence_pct",0.0)),"status":"analog_or_unsupported_digital","raw_bits":np.array([],dtype=np.uint8),"recovery":None,"score":float(cand.get("confidence_pct",0.0))/100.0})
+            continue
+        candidate_symbols=np.asarray(symbols,dtype=np.complex64)
+        phase=estimate_phase_offset(candidate_symbols,modulation_hint=mod)
+        if phase.get("confidence",0.0)>=0.35:
+            candidate_symbols=recover_carrier(candidate_symbols,0.0,float(phase.get("offset_degrees",0.0)),max(symbol_rate,1.0))
+        try:
+            raw=demodulate_signal(candidate_symbols,mod)
+        except ValueError as exc:
+            raw=np.array([],dtype=np.uint8)
+            results.append({"modulation":mod,"ml_score":float(cand.get("confidence_pct",0.0)),"status":str(exc),"raw_bits":raw,"recovery":None,"score":0.0})
+            continue
+        recovery=process_bits(raw,max_alignment=4,max_interleaver=12) if len(raw)>=16 else None
+        rec_score=0.0
+        if recovery:
+            fec=recovery.get("fec",{})
+            rec_score=max(float(fec.get("confidence",0.0)),float(fec.get("score",0.0)))
+            rec_score=max(rec_score,_preamble_score(np.asarray(recovery.get("bits",raw),dtype=np.uint8)))
+        ml_score=float(cand.get("confidence_pct",0.0))/100.0
+        # Downstream evidence has more weight than the classifier when available.
+        score=0.45*ml_score+0.55*rec_score
+        results.append({"modulation":mod,"ml_score":float(cand.get("confidence_pct",0.0)),"status":"tested","raw_bits":raw,"recovery":recovery,"score":score})
+    results.sort(key=lambda x:float(x.get("score",0.0)),reverse=True)
+    best=results[0] if results else {"modulation":"UNKNOWN","score":0.0,"raw_bits":np.array([],dtype=np.uint8),"recovery":None}
+    return {"tested_candidates":[{k:v for k,v in r.items() if k not in ("raw_bits",)} for r in results],"best":best,"beam_size":len(selected)}
