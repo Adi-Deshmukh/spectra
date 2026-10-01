@@ -30,6 +30,7 @@ export interface TimeChartData {
   magnitude: number[];
   phase: number[];
   finite_point_count?: number;
+  x_units?: string;
 }
 
 export interface FreqCharacteristics {
