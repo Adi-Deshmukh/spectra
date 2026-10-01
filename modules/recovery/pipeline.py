@@ -26,11 +26,15 @@ def process_bits(raw_bits: np.ndarray, *, max_alignment: int=8, max_interleaver:
     best=None; records=[]; best_decoded=None
     for a in aligned:
         inter=generate_interleaver_candidates(a["bits"],max_candidates=max_interleaver)
+        # Cheap structural ranking first; FEC is the expensive validator.
+        for cand in inter:
+            cand["quick_structure_score"]=_structure_score(np.asarray(cand["bits"],dtype=np.uint8))
+        inter=sorted(inter,key=lambda z:float(z.get("quick_structure_score",0.0)),reverse=True)[:3]
         for cand in inter:
             fec_bundle=evaluate_fec_candidates(cand["bits"], top_k=4)
             fec=fec_bundle.get("best", {"scheme":"Unknown","confidence":0.0})
             decoded_candidate=np.asarray(fec.get("decoded_bits",[]),dtype=np.uint8) if isinstance(fec.get("decoded_bits"), list) else np.array([],dtype=np.uint8)
-            score=0.30*float(a["score"])+0.50*float(fec.get("confidence", fec.get("score", 0.0)))+0.20*_structure_score(cand["bits"])
+            score=0.25*float(a["score"])+0.55*float(fec.get("confidence", fec.get("score", 0.0)))+0.20*float(cand.get("quick_structure_score",0.0))
             fec_summary={k:v for k,v in fec.items() if k!="decoded_bits"}
             fec_candidates=[{k:v for k,v in fc.items() if k!="decoded_bits"} for fc in fec_bundle.get("candidates",[])]
             records.append({"alignment":{"offset":a["offset"],"inverted":a["inverted"]},"interleaver":{k:v for k,v in cand.items() if k not in ("bits",)},"fec":fec_summary,"fec_candidates":fec_candidates,"score":score})
