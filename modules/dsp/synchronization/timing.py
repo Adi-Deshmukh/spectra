@@ -40,8 +40,15 @@ def estimate_symbol_rate(iq: np.ndarray, sample_rate: float|None, modulation_hin
             metrics.append(float(np.dot(a,b)/den))
         corr=max(metrics) if metrics else -1.0
         scores.append((sps,corr))
-    scores.sort(key=lambda v:v[1],reverse=True);best,best_corr=scores[0];second=scores[1][1] if len(scores)>1 else -1.0
-    separation=max(0.0,best_corr-second);conf=float(np.clip((best_corr+0.15)/0.8,0,1)*np.clip(0.2+8*separation,0,1)*0.95)
+    scores.sort(key=lambda v:v[1],reverse=True)
+    peak_corr=scores[0][1]
+    near=[s for s,score in scores if score >= peak_corr-0.03 and score > 0.0]
+    best_sps=min(near) if near else scores[0][0]
+    best_corr=next(score for s,score in scores if s==best_sps)
+    non_harmonic=[score for s,score in scores if s!=best_sps and (s%best_sps)!=0]
+    second=max(non_harmonic) if non_harmonic else -1.0
+    separation=max(0.0,best_corr-second)
+    conf=float(np.clip((best_corr+0.15)/0.8,0,1)*np.clip(0.2+8*separation,0,1)*0.95)
     if conf<0.35:return {"symbol_rate_hz":0.0,"samples_per_symbol":0,"confidence":round(conf,3),"method":"Squared-envelope periodicity (no reliable lock)","candidate_sps":int(best)}
     return {"symbol_rate_hz":float(fs/best) if fs>0 else 0.0,"samples_per_symbol":int(best),"confidence":round(conf,3),"method":"Squared-envelope periodicity (integer-SPS estimate)","candidate_sps":int(best),"sample_domain_only":fs<=0}
 
