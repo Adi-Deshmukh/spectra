@@ -6,6 +6,7 @@ import { TimeDomainChart } from '../charts/TimeDomainChart';
 import { FreqSpectrumChart } from '../charts/FreqSpectrumChart';
 import { SpectrogramChart } from '../charts/SpectrogramChart';
 import { ConstellationChart } from '../charts/ConstellationChart';
+import { PipelineStageRail } from '../components/PipelineStageRail';
 
 interface Props {
   currentReport: SignalAnalysisReport | null;
@@ -363,6 +364,15 @@ export const AnalyzePage: React.FC<Props> = ({ currentReport, setCurrentReport, 
               </span>
             </div>
           </div>
+
+          <PipelineStageRail
+            sampleRateKnown={currentReport.metadata.sample_rate > 0}
+            hasSignal={(currentReport.preprocessing_audit.signal_regions?.length ?? 0) > 0}
+            timingKnown={Boolean(currentReport.constellation.timing.reliable)}
+            modulation={currentReport.modulation_prediction.prediction}
+            bits={currentReport.demodulated_bits_sample?.length ?? 0}
+            fec={currentReport.fec_detection.result}
+          />
 
           <div className={`glass-card p-5 space-y-3 ${currentReport.conflicting_evidence ? 'border-amber-600/70' : ''}`}>
             <div className="flex items-center justify-between gap-3">
