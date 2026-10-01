@@ -196,8 +196,6 @@ class SpectraAnalyzer:
             symbol_rate=estimated_symbol_rate,
         )
         best_mod_candidate = candidate_bundle.get("best", {})
-        if best_mod_candidate.get("modulation") in candidate_bundle.get("tested_candidates", []):
-            pass
         if best_mod_candidate.get("status") == "tested" and best_mod_candidate.get("score", 0.0) > 0.45:
             top_mod = str(best_mod_candidate.get("modulation", top_mod))
             mod_conf = round(float(best_mod_candidate.get("score", 0.0)) * 100.0, 1)
