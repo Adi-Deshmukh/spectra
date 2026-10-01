@@ -26,17 +26,31 @@ def estimate_symbol_rate(iq: np.ndarray, sample_rate: float|None, modulation_hin
     x=np.asarray(iq,dtype=np.complex64); fs=float(sample_rate or 0.0)
     if x.size<256:
         return {"symbol_rate_hz":0.0,"samples_per_symbol":0,"confidence":0.0,"method":"Insufficient samples"}
-    env=np.abs(x)**2;env=env-np.mean(env);energy=float(np.dot(env,env))
-    if energy<=1e-12:return {"symbol_rate_hz":0.0,"samples_per_symbol":0,"confidence":0.0,"method":"No measurable timing structure"}
+    env=np.abs(x)**2; env=env-np.mean(env)
+    delta=np.abs(np.diff(x)).astype(np.float64)
+    delta=delta-np.mean(delta) if len(delta) else delta
     hi=min(int(max_sps),max(2,x.size//32));lo=max(2,int(min_sps))
     scores=[]
     for sps in range(lo,hi+1):
-        a=env[:-sps];b=env[sps:];den=float(np.sqrt(np.dot(a,a)*np.dot(b,b)))+1e-12
-        scores.append((sps,float(np.dot(a,b)/den)))
-    scores.sort(key=lambda v:v[1],reverse=True);best,best_corr=scores[0];second=scores[1][1] if len(scores)>1 else -1.0
-    separation=max(0.0,best_corr-second);conf=float(np.clip((best_corr+0.15)/0.8,0,1)*np.clip(0.2+8*separation,0,1)*0.95)
-    if conf<0.35:return {"symbol_rate_hz":0.0,"samples_per_symbol":0,"confidence":round(conf,3),"method":"Squared-envelope periodicity (no reliable lock)","candidate_sps":int(best)}
-    return {"symbol_rate_hz":float(fs/best) if fs>0 else 0.0,"samples_per_symbol":int(best),"confidence":round(conf,3),"method":"Squared-envelope periodicity (integer-SPS estimate)","candidate_sps":int(best),"sample_domain_only":fs<=0}
+        metrics=[]
+        for feature in (env, delta):
+            if len(feature)<=sps+2 or float(np.dot(feature,feature))<=1e-12: continue
+            a=feature[:-sps];b=feature[sps:]
+            den=float(np.sqrt(np.dot(a,a)*np.dot(b,b)))+1e-12
+            metrics.append(float(np.dot(a,b)/den))
+        corr=max(metrics) if metrics else -1.0
+        scores.append((sps,corr))
+    scores.sort(key=lambda v:v[1],reverse=True)
+    peak_corr=scores[0][1]
+    near=[s for s,score in scores if score >= peak_corr-0.03 and score > 0.0]
+    best_sps=min(near) if near else scores[0][0]
+    best_corr=next(score for s,score in scores if s==best_sps)
+    non_harmonic=[score for s,score in scores if s!=best_sps and (s%best_sps)!=0]
+    second=max(non_harmonic) if non_harmonic else -1.0
+    separation=max(0.0,best_corr-second)
+    conf=float(np.clip((best_corr+0.15)/0.8,0,1)*np.clip(0.2+8*separation,0,1)*0.95)
+    if conf<0.35:return {"symbol_rate_hz":0.0,"samples_per_symbol":0,"confidence":round(conf,3),"method":"Envelope/transition periodicity (no reliable lock)","candidate_sps":int(best_sps)}
+    return {"symbol_rate_hz":float(fs/best_sps) if fs>0 else 0.0,"samples_per_symbol":int(best_sps),"confidence":round(conf,3),"method":"Envelope/transition periodicity (integer-SPS estimate)","candidate_sps":int(best_sps),"sample_domain_only":fs<=0}
 
 
 def _interp_complex(x: np.ndarray, t: float) -> complex:

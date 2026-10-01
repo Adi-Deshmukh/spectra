@@ -19,7 +19,7 @@ def test_signal_segmentation_finds_burst():
 
 def test_symbol_rate_reports_unknown_absolute_rate_without_fs():
     sps = 8
-    symbols = np.ones(64, dtype=np.complex64)
+    symbols = np.where(np.arange(128) % 2 == 0, 1.0, -1.0).astype(np.complex64)
     x = np.repeat(symbols, sps)
     result = estimate_symbol_rate(x, None)
     assert result["samples_per_symbol"] in range(6, 11)

@@ -34,6 +34,8 @@ export function normalizeReport(data: any): SignalAnalysisReport {
       peak_magnitude: data.preprocessing_audit?.peak_magnitude ?? 1.0,
       rms_magnitude: data.preprocessing_audit?.rms_magnitude ?? 0.707,
       signal_power_db: data.preprocessing_audit?.signal_power_db ?? 0.0,
+      signal_regions: Array.isArray(data.preprocessing_audit?.signal_regions) ? data.preprocessing_audit.signal_regions : [],
+      primary_region: data.preprocessing_audit?.primary_region ?? null,
     },
     time_domain: {
       stats: {
@@ -54,6 +56,7 @@ export function normalizeReport(data: any): SignalAnalysisReport {
         magnitude: Array.isArray(data.time_domain?.chart_data?.magnitude) ? data.time_domain.chart_data.magnitude : [],
         phase: Array.isArray(data.time_domain?.chart_data?.phase) ? data.time_domain.chart_data.phase : [],
         finite_point_count: data.time_domain?.chart_data?.finite_point_count ?? 0,
+        x_units: data.time_domain?.chart_data?.x_units ?? 'seconds',
       },
     },
     freq_domain: {
@@ -65,7 +68,8 @@ export function normalizeReport(data: any): SignalAnalysisReport {
         spectral_bandwidth_hz: data.freq_domain?.characteristics?.spectral_bandwidth_hz ?? 0,
         spectral_flatness: data.freq_domain?.characteristics?.spectral_flatness ?? 0,
         spectral_entropy: data.freq_domain?.characteristics?.spectral_entropy ?? 0,
-        frequency_label: data.freq_domain?.characteristics?.frequency_label ?? 'Baseband complex',
+        frequency_label: data.freq_domain?.characteristics?.frequency_label ?? 'Unknown frequency scale',
+        frequency_units: data.freq_domain?.characteristics?.frequency_units ?? 'unknown',
       },
       chart_data: {
         fft_freqs: Array.isArray(data.freq_domain?.chart_data?.fft_freqs)
@@ -118,7 +122,7 @@ export function normalizeReport(data: any): SignalAnalysisReport {
       snr_db: data.snr?.snr_db ?? data.snr_db ?? 0,
       snr_m2m4_db: data.snr?.snr_m2m4_db ?? data.snr_db ?? 0,
       snr_spectral_db: data.snr?.snr_spectral_db ?? data.snr_db ?? 0,
-      confidence: data.snr?.confidence ?? 'High',
+      confidence: data.snr?.confidence ?? 'Unknown',
       method: data.snr?.method ?? 'DSP (M2M4 Moments + Spectral Noise)',
     },
     features: {
@@ -135,11 +139,11 @@ export function normalizeReport(data: any): SignalAnalysisReport {
       confidence_label: data.modulation_prediction?.confidence_label ?? `${data.modulation_confidence ?? 0}% model score`,
       candidates: Array.isArray(data.modulation_prediction?.candidates)
         ? data.modulation_prediction.candidates
-        : [{ modulation: data.top_modulation ?? 'QPSK', confidence_pct: data.modulation_confidence ?? 90 }],
+        : (data.top_modulation ? [{ modulation: data.top_modulation, confidence_pct: data.modulation_confidence ?? 0 }] : []),
       mode_comparisons: data.modulation_prediction?.mode_comparisons ?? {
-        iq_only: `${data.top_modulation ?? 'QPSK'} (95%)`,
+        iq_only: data.top_modulation ? `${data.top_modulation} (${data.modulation_confidence ?? 0}%)` : 'N/A',
         wav_only: 'N/A',
-        fused: `${data.top_modulation ?? 'QPSK'} (95%)`,
+        fused: data.top_modulation ? `${data.top_modulation} (${data.modulation_confidence ?? 0}%)` : 'N/A',
       },
     },
     fec_detection: {

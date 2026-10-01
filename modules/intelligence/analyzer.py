@@ -12,7 +12,7 @@ from scipy import stats
 from typing import Dict, Any, Optional
 
 from modules.dsp.io import parse_iq_file, parse_wav_file, parse_sigmf_meta, reconstruct_iq_from_sigmf
-from modules.dsp.preprocessing import remove_dc_offset, normalize_signal
+from modules.dsp.preprocessing import remove_dc_offset, normalize_signal, channelize
 from modules.dsp.detection.segmentation import detect_signal_regions
 from modules.dsp.synchronization.rrc import matched_filter_rrc
 from modules.dsp.spectrum import analyze_freq_domain, compute_spectrogram, compute_constellation, estimate_snr
@@ -23,10 +23,12 @@ from modules.dsp.demodulation import demodulate_signal
 from modules.recovery.interleaving import detect_interleaver_periodicity, deinterleave_matrix
 from modules.recovery.fec import evaluate_fec_hypothesis
 from modules.recovery.pipeline import process_bits
+from modules.recovery.payload import inspect_payload
 from modules.recovery.correlation import find_preamble
 from modules.intelligence.evidence import aggregate_evidence
 from modules.intelligence.candidates import create_candidate_hypotheses
 from modules.intelligence.hypotheses import prune_candidates
+from modules.intelligence.candidate_receiver import run_modulation_candidates
 from contracts import SignalMetadata, Hypothesis, AnalysisResult
 
 
@@ -102,9 +104,10 @@ class SpectraAnalyzer:
 
         # Downsample waveform for smooth UI rendering (up to 1500 points)
         step = max(1, len(norm_signal) // 1500)
-        t_arr = np.arange(0, len(norm_signal), step) / sample_rate if sample_rate > 0 else np.zeros(len(norm_signal[::step]))
+        t_arr = (np.arange(0, len(norm_signal), step) / sample_rate) if sample_rate > 0 else np.arange(0, len(norm_signal), step)
         time_chart_data = {
             "time": t_arr.tolist(),
+            "x_units": "seconds" if sample_rate > 0 else "samples",
             "i": norm_signal.real[::step].tolist(),
             "q": norm_signal.imag[::step].tolist(),
             "magnitude": mag[::step].tolist(),
@@ -167,14 +170,27 @@ class SpectraAnalyzer:
 
         # 6. Coarse frequency / phase / symbol-rate estimation.
         # This is not a Costas loop or a full timing-recovery PLL.
-        freq_est = estimate_frequency_offset(analysis_signal, sample_rate if sample_rate > 0 else 1.0, modulation_hint=top_mod)
-        frequency_offset_hz = float(freq_est.get("offset_hz", 0.0))
-        frequency_confidence = float(freq_est.get("confidence", 0.0))
-        # Keep the estimate as a diagnostic candidate. A dominant spectral peak
-        # can be part of the modulation itself, so it is not automatically removed.
-        synced_signal = norm_signal
+        if sample_rate > 0:
+            freq_est = estimate_frequency_offset(analysis_signal, sample_rate, modulation_hint=top_mod)
+            frequency_offset_hz = float(freq_est.get("offset_hz", 0.0))
+            frequency_confidence = float(freq_est.get("confidence", 0.0))
+        else:
+            freq_est = {"offset_hz": 0.0, "confidence": 0.0, "method": "Absolute Fs unknown"}
+            frequency_offset_hz = 0.0
+            frequency_confidence = 0.0
+        # A strong, narrowband offset is suitable for channelization. Baseband
+        # signals and wide signals are left untouched to avoid removing useful
+        # modulation content.
+        dominant_hz = float(freq_info.get("characteristics", {}).get("dominant_frequency_hz", 0.0))
+        bw_hz = float(freq_info.get("characteristics", {}).get("occupied_bandwidth_hz", 0.0))
+        receiver_signal = analysis_signal
+        receiver_fs = sample_rate
+        channel_info = {"applied": False, "reason": "Not enough absolute metadata for channelization"}
+        if sample_rate > 0 and bw_hz > 0 and abs(dominant_hz) > 0.25 * bw_hz:
+            receiver_signal, receiver_fs, channel_info = channelize(analysis_signal, sample_rate, dominant_hz, bw_hz)
+        synced_signal = receiver_signal
 
-        symbol_rate_est = estimate_symbol_rate(synced_signal, sample_rate if sample_rate > 0 else None, modulation_hint=top_mod)
+        symbol_rate_est = estimate_symbol_rate(synced_signal, receiver_fs if receiver_fs > 0 else None, modulation_hint=top_mod)
         estimated_symbol_rate = float(symbol_rate_est.get("symbol_rate_hz", 0.0))
         sps_est = int(symbol_rate_est.get("samples_per_symbol", 0))
         timing_confidence = float(symbol_rate_est.get("confidence", 0.0))
@@ -187,25 +203,28 @@ class SpectraAnalyzer:
                 symbols = sample_symbols(filtered, samples_per_symbol=sps_est)
 
 
+        # 7–10. Adaptive modulation testing and bounded recovery.
+        candidate_bundle = run_modulation_candidates(
+            symbols,
+            ml_res.get("candidates", []),
+            sample_rate=sample_rate,
+            symbol_rate=estimated_symbol_rate or (receiver_fs / sps_est if receiver_fs > 0 and sps_est else 0.0),
+        )
+        best_mod_candidate = candidate_bundle.get("best", {})
+        if best_mod_candidate.get("status") == "tested" and best_mod_candidate.get("score", 0.0) > 0.45:
+            top_mod = str(best_mod_candidate.get("modulation", top_mod))
+            mod_conf = round(float(best_mod_candidate.get("score", 0.0)) * 100.0, 1)
         phase_est = estimate_phase_offset(symbols, modulation_hint=top_mod)
         phase_offset_degrees = float(phase_est.get("offset_degrees", 0.0))
         phase_confidence = float(phase_est.get("confidence", 0.0))
-        if len(symbols) and phase_confidence >= 0.35:
-            symbols = recover_carrier(
-                symbols,
-                frequency_offset_hz=0.0,
-                phase_offset_degrees=phase_offset_degrees,
-                sampling_frequency_hz=max(estimated_symbol_rate, 1.0),
-            )
 
-        # 7. Never force UNKNOWN/unsupported signals into another demodulator.
-        try:
-            raw_bits = demodulate_signal(symbols, top_mod)
-        except ValueError:
-            raw_bits = np.array([], dtype=np.uint8)
-
-        # 8–10. Recovery: alignment -> bounded interleaver hypotheses -> FEC validation -> frame correlation.
-        recovery = process_bits(raw_bits, max_alignment=4, max_interleaver=12)
+        if best_mod_candidate.get("symbols") is not None:
+            symbols = np.asarray(best_mod_candidate.get("symbols"), dtype=np.complex64)
+        raw_bits = np.asarray(best_mod_candidate.get("raw_bits", np.array([], dtype=np.uint8)), dtype=np.uint8)
+        recovery = best_mod_candidate.get("recovery")
+        if recovery is None and len(raw_bits) >= 16:
+            recovery = process_bits(raw_bits, max_alignment=4, max_interleaver=12)
+        recovery = recovery or {"alignment": None, "interleaving": {}, "fec": {"scheme": "Unknown / Insufficient Evidence", "confidence": 0.0}, "correlation": find_preamble(raw_bits), "bits": raw_bits, "hypotheses": []}
         recovery_bits = np.asarray(recovery.get("bits", raw_bits), dtype=np.uint8)
         inter_raw = recovery.get("interleaving", {}) or {}
         interleaver_info = {
@@ -216,6 +235,9 @@ class SpectraAnalyzer:
         }
         fec_info = recovery.get("fec", {}) or {"scheme": "Unknown / Insufficient Evidence", "confidence": 0.0}
         corr_info = recovery.get("correlation", find_preamble(recovery_bits))
+        decoded_bits = np.asarray(recovery.get("decoded_bits", []), dtype=np.uint8)
+        payload_bits = decoded_bits if len(decoded_bits) > 0 and bool(fec_info.get("decoder_valid")) else recovery_bits
+        payload_info = inspect_payload(payload_bits)
         deinterleaved_bits = recovery_bits
 
         # 11. Constellation Data Construction
@@ -466,6 +488,7 @@ class SpectraAnalyzer:
                 "phase_confidence": round(phase_confidence, 3),
                 "timing_confidence": round(timing_confidence, 3),
                 "timing_error_metric": round(float(timing_error), 6),
+                "channelizer": channel_info,
             },
             fec_candidate=fec_info,
             interleaving_candidate=interleaver_info,
@@ -521,6 +544,8 @@ class SpectraAnalyzer:
                 "interleaving": recovery.get("interleaving"),
                 "fec": recovery.get("fec"),
                 "hypotheses": recovery.get("hypotheses", [])[:10],
+                "modulation_candidates_tested": candidate_bundle.get("tested_candidates", []),
+                "modulation_beam_size": candidate_bundle.get("beam_size", 0),
             },
             final_recovery={
                 "status": (
@@ -529,5 +554,6 @@ class SpectraAnalyzer:
                 ) if len(recovery_bits) else "not recovered",
                 "bit_count": int(len(recovery_bits)),
                 "preamble": corr_info,
+                "payload": payload_info,
             }
         )
