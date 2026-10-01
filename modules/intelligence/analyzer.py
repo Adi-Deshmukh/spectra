@@ -473,7 +473,8 @@ class SpectraAnalyzer:
                     "spectral_bandwidth_hz": float(freq_info["characteristics"].get("spectral_bandwidth_hz", 0.0)),
                     "spectral_flatness": float(freq_info["characteristics"].get("spectral_flatness", 0.0)),
                     "spectral_entropy": float(feat_report.get("frequency_domain", {}).get("spectral_entropy", 0.0)),
-                    "frequency_label": "Baseband complex" if parse_meta.get("format") != "WAV" else "Audio baseband"
+                    "frequency_label": ("Baseband complex" if parse_meta.get("format") != "WAV" else "Audio baseband") if sample_rate > 0 else "Normalized frequency (absolute Fs unknown)",
+                    "frequency_units": "kHz" if sample_rate > 0 else "cycles/sample"
                 },
                 "chart_data": freq_info["chart_data"]
             },
