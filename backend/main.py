@@ -41,7 +41,12 @@ def startup_event():
         save_synthetic_dataset(DATA_DIR)
 
 
-@app.get("/healthz")\ndef healthz():\n    return {"status": "ok", "service": "spectra-api"}\n\n\n@app.get("/")
+@app.get("/healthz")
+def healthz():
+    return {"status": "ok", "service": "spectra-api"}
+
+
+@app.get("/")
 def root():
     return {
         "platform": "SPECTRA",
