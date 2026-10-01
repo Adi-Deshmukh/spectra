@@ -4,6 +4,8 @@ Provides model status, empirical validation metrics, and model retraining endpoi
 """
 
 import os
+import json
+from starlette.concurrency import run_in_threadpool
 from typing import Dict, Any, List
 from fastapi import APIRouter
 from modules.ml.generation.modulation import MODULATION_CLASSES
@@ -43,19 +45,15 @@ def get_model_status() -> Dict[str, Any]:
 
 @router.get("/model/metrics")
 def get_model_metrics() -> Dict[str, Any]:
-    """Return only measured metrics; no placeholder accuracy is reported."""
-    return {
-        "status": "not_evaluated",
-        "overall_accuracy": None,
-        "overall_precision": None,
-        "overall_recall": None,
-        "overall_f1": None,
-        "classes": DEFAULT_CLASSES,
-        "confusion_matrix": [],
-        "benchmark_snr_db": None,
-        "evaluation_samples": 0,
-        "message": "Run a held-out evaluation before reporting model performance.",
-    }
+    metrics_path = os.path.join(os.path.dirname(__file__), "..", "..", "data", "models", "metrics.json")
+    if not os.path.exists(metrics_path):
+        return {"status":"not_evaluated","overall_accuracy":None,"overall_precision":None,"overall_recall":None,"overall_f1":None,"classes":DEFAULT_CLASSES,"confusion_matrix":[],"evaluation_samples":0,"message":"Run a held-out evaluation before reporting model performance."}
+    try:
+        with open(metrics_path,"r",encoding="utf-8") as fh:
+            m=json.load(fh)
+        return {"status":"evaluated","overall_accuracy":m.get("accuracy"),"overall_precision":m.get("precision"),"overall_recall":m.get("recall"),"overall_f1":m.get("f1"),"classes":m.get("classes",DEFAULT_CLASSES),"confusion_matrix":m.get("confusion_matrix",[]),"evaluation_samples":m.get("samples",0),"seed":m.get("seed")}
+    except (OSError,ValueError) as exc:
+        return {"status":"error","overall_accuracy":None,"overall_precision":None,"overall_recall":None,"overall_f1":None,"classes":DEFAULT_CLASSES,"confusion_matrix":[],"evaluation_samples":0,"message":f"Metrics could not be read: {exc}"}
 
 
 @router.post("/train")
@@ -63,7 +61,7 @@ def get_model_metrics() -> Dict[str, Any]:
 def retrain_models() -> Dict[str, Any]:
     """Retrain modulation classifiers on synthetic dataset."""
     model_dir = os.path.join(os.path.dirname(__file__), "..", "..", "data", "models")
-    train_models(model_dir=model_dir, n_samples_per_class=40)
+    train_models(model_dir=model_dir, n_samples_per_class=40, write_metrics=True)
     return {
         "status": "success",
         "message": "Multi-modal modulation classifiers (IQ, WAV, Fused) retrained and saved successfully.",
