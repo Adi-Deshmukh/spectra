@@ -34,6 +34,8 @@ export function normalizeReport(data: any): SignalAnalysisReport {
       peak_magnitude: data.preprocessing_audit?.peak_magnitude ?? 1.0,
       rms_magnitude: data.preprocessing_audit?.rms_magnitude ?? 0.707,
       signal_power_db: data.preprocessing_audit?.signal_power_db ?? 0.0,
+      signal_regions: Array.isArray(data.preprocessing_audit?.signal_regions) ? data.preprocessing_audit.signal_regions : [],
+      primary_region: data.preprocessing_audit?.primary_region ?? null,
     },
     time_domain: {
       stats: {
