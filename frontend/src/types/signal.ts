@@ -41,6 +41,7 @@ export interface FreqCharacteristics {
   spectral_flatness: number;
   spectral_entropy: number;
   frequency_label: string;
+  frequency_units?: string;
 }
 
 export interface FreqChartData {
